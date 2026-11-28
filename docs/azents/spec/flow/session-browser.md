@@ -267,10 +267,13 @@ native held state. Spatial effects retain exact displayed-frame fencing.
 
 ### Delegated confidential field input
 
-Browser `fill` accepts exactly one of literal `text` or `encrypted_text`.
-Encrypted input is explicit and fill-only; Base64-like ordinary text remains
-literal. Ciphertext passes unchanged through the server, tool history and Control
-codec. After current target, observation and interaction admission, the Runner
+Browser `fill` accepts exactly one of literal `text`, `encrypted_text`, or
+an exact `vault_entry` name from the [Agent Vault](../domain/agent.md#vault-storage).
+The Vault path resolves and seals the value for the admitted Runner, not for
+the conversation or the model.
+Confidential input is explicit and fill-only; Base64-like ordinary text stays
+literal. Caller-supplied ciphertext passes unchanged through the server, tool
+history and Control codec. After current target, observation and interaction admission, the Runner
 decrypts into a local value for the native fill call. Invalid ciphertext and
 confidential native SDK errors return fixed value-free errors without a plaintext
 fallback or automatic replay.

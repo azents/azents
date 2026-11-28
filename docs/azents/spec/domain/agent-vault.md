@@ -41,6 +41,8 @@ The deadline is 24 elapsed hours after creation. An overdue open row is
 effectively expired even before the scheduler persists that state. Team access
 requires Workspace membership; a private User Session also requires its owner.
 Neither chat access nor possession of the link confers Vault management.
+Submission requires both access to the original Session and current
+[Vault manager authority](agent.md#vault-storage).
 Archive or Agent retirement denies submission. Restore does not extend the
 deadline or reopen terminal rows.
 

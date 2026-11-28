@@ -51,6 +51,8 @@ The typed event registry accepts these kinds:
 - `routine_trigger`
 - `routine_continuation`
 - `routine_notification`
+- `vault_request`
+- `vault_request_completed`
 - `action_message`
 - `action_execution_result`
 - `skill_loaded`
@@ -64,6 +66,9 @@ the side effects described below. Scheduled and Routine event lifecycles belong 
 [Scheduled Tasks](../domain/scheduled-task.md) and [Routines](../domain/routine.md);
 External Channel ingress and continuation belong to
 [External Channels](../domain/external-channel.md).
+For [Agent Vault requests](../domain/agent-vault.md), `vault_request` anchors
+the Chat card and is excluded from provider input. `vault_request_completed`
+lowers to a value-free model reminder, not a human chat message.
 
 Turn-marker token usage stores normalized input/output/total/cache/reasoning counters,
 nullable `cost_usd` and optional typed `cost_provenance`. Native raw usage and hidden

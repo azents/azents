@@ -268,7 +268,13 @@ follow the linked promotion contract; fresh model-resolution failure belongs to 
 Run's preparation boundary. See
 [model-turn preparation](../../../../python/apps/azents/src/azents/worker/run/executor.py).
 
-`spawn_agent` exposes only current Agent options whose `settings.subagent_enabled` is true. Each advertised entry contains the Agent-owned label, explicit effort levels, and optional bounded `subagent_guidance`, but not integration ids, providers, physical model identifiers, display names, families, catalog metadata, context limits, pricing, or resolved snapshots. Explicit target validation uses the same enabled-option set; missing and disabled labels fail with the same unavailable-override tool error before child creation. Omitted `model_target_label` preserves the exact concrete parent Session target even when that option is disabled, and an effort-only override retains that inherited target. If no option is enabled, inherited spawning remains available while no explicit target is advertised. An explicit target label or effort is allowed only with `fork_turns = none` or a positive bounded count; full-history forks reject overrides. A target-only override normalizes from the parent resolved effort using canonical effort order: preserve when supported, otherwise choose the greatest supported lower effort, otherwise the smallest supported effort, or null when no explicit levels exist. Explicit effort is validated exactly and never normalized. Static validation completes before child creation.
+For `spawn_agent`, option-level `subagent_enabled` and `subagent_guidance` govern
+explicit target selection, not whether the parent profile can be inherited at
+creation. See [Subagent collaboration tools](../execution/subagents.md#collaboration-tools-and-waiting).
+For a target-only override, normalization against the target's Primary uses
+canonical effort order: preserve when supported, otherwise choose the greatest
+supported lower effort, otherwise the smallest supported effort, or null when
+no explicit levels exist.
 
 Runtime does not query Workspace defaults or model listing. Workspace defaults act only as copy sources at Agent create/update submit time, and model catalog changes do not mutate an already prepared Session snapshot.
 
