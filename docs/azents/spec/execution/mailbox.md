@@ -24,7 +24,8 @@ Chat route and collaboration inputs are prepared before model-call boundaries. T
 Mailbox kinds are `user_message`, `goal_continuation`, `turn_action_continuation`,
 `external_channel_continuation`, `scheduled_task_trigger`, `scheduled_task_continuation`,
 `routine_trigger`, `routine_continuation`,
-`action_message`, `agent_message`, and `external_channel_message`. Every mailbox envelope carries explicit scheduling intent and an
+`action_message`, `agent_message`, `external_channel_message`, and
+`vault_request_completed`. Every mailbox envelope carries explicit scheduling intent and an
 immutable typed payload whose ordered items use stable `(mailbox_item_id, item_key)` identity.
 Broker wake-ups are payload-free signals and never carry model input.
 
@@ -86,6 +87,7 @@ Canonical outcomes are:
 | `routine_trigger` / `routine_continuation` | Matching typed Routine event after current occurrence binding; see [Routines](../domain/routine.md). |
 | `agent_message`           | Durable `agent_message` event.                                                                                         |
 | `external_channel_message` | One source-attributed `external_channel_message` event.                                                           |
+| `vault_request_completed` | Deterministic, inference-eligible completion event in the original Session. Carries the request ID, not chat text or submitted values. See [Agent Vault requests](../domain/agent-vault.md#state-and-access). |
 | `turn_action_continuation` | Invisible deterministic `system_reminder` after a valid terminal same-Session predecessor; completed-origin work and accumulated predecessor context are carried and the turn becomes inference-eligible. See [Actions](actions.md). |
 | Goal `action_message`     | Goal side effect plus canonical goal/user events; no `action_message` event.                                           |
 | Skill `action_message`    | `skill_loaded` plus optional `user_message`; no `action_message` event.                                                |

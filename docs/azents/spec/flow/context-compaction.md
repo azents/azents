@@ -387,7 +387,8 @@ the immediate shape of the recent interaction.
   `compacted_event_cleanup` task may then delete expired pre-head events according
   to first-displacement age and the current compacted-event retention policy.
   Cleanup preserves the current summary/head and later events, waits for the
-  file-GC cursor and protects pending/running Run input references. Unlimited
+  file-GC cursor and protects pending/running Run input references and open
+  [Vault request anchors](../domain/agent-vault.md#state-and-access). Unlimited
   retention (the default) preserves original events indefinitely.
 - Legacy SDK compaction packages are not part of production compaction.
 

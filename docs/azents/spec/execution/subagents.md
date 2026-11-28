@@ -90,14 +90,18 @@ Subagent collaboration tools communicate through resolved agent input buffers:
   `SessionAgent` row lock for the tree. It fails with a tool error instead of queueing when the root
   tree already has `subagent_settings.max_subagents` active subagents or the requested child would
   exceed `subagent_settings.max_depth`. If allowed, it creates
-  a child `SessionAgent` plus hidden child `AgentSession` and a model-independent first pending run carrying only the parent run id. Without a profile override it copies the exact current parent Session inference state into the child Session, regardless of whether that inherited Agent option allows explicit subagent selection. For `fork_turns = none` or a positive bounded count, optional `model_target_label` and `reasoning_effort` fields may instead resolve and store a complete Agent-owned override state on the child Session. An explicit target resolves only among options whose `settings.subagent_enabled` is true; unknown and disabled labels fail identically before side effects. An effort-only override retains the inherited parent target. Full-history `all` forks reject either override. Target-only changes normalize effort from the parent resolved effort; explicit efforts validate exactly. Label, effort, fork, and parent-state validation happens before child records or wake-up side effects. The first-run activation persists the selected requested label and nullable effort on the pending child run without copying resolved physical selection or limits into that row. The tool description uses the same enabled-option set, lists labels and explicit effort levels, renders optional bounded `subagent_guidance`, and does not project disabled labels or physical model and integration metadata. If the set is empty, the description advertises inheritance only. The spawn flow then forks the parent's selected model-visible
+  a child `SessionAgent`, hidden child `AgentSession`, and first pending Run with
+  the parent Run identity but no requested profile or prepared model operation.
+  Without an override, spawn copies the prepared parent Session inference state
+  into the child Session, even when the inherited option is disabled for
+  explicit selection. The fork and override rules are described under
+  [Collaboration tools and waiting](#collaboration-tools-and-waiting).
+  The spawn flow then forks the parent's selected model-visible
   context, appends that selected context to the child transcript, appends a
   `system_reminder` event rendered as a `<system-reminder>` boundary when any parent history
   was copied, writes an initial `agent_message`, marks the child running, and sends a broker
-  wake-up. The caller may still
-  explicitly select no context or a bounded number of recent turns through `fork_turns`. The
-  boundary reminder is inserted immediately after copied parent history for `fork_turns=all` or a
-  positive integer selection. It identifies the child by name and full path, marks preceding messages
+  wake-up after commit. The boundary reminder is inserted immediately after copied
+  parent history. It identifies the child by name and full path, marks preceding messages
   as inherited parent context, and states that `wait` observes the child's current mailbox plus
   descendants rather than another selected agent.
 - Agent references resolve against the complete durable root tree, independently
@@ -135,10 +139,12 @@ status. The envelope includes the target path as task name, sender path, and pay
 payloads additionally retain source Run identity/index/status and nullable terminal event identity in
 durable metadata, while model-visible content uses only the safe terminal projection or fixed status
 fallback. Child creation initializes `agent_sessions.applied_inference_profile` and
-`inference_state` from the inherited or overridden selection. The first activation copies only that
-requested label and nullable effort to the child `AgentRun`. Later `followup_task` runs therefore use
-normal Session-applied precedence and re-resolve the saved Agent-owned label against the current
-Agent snapshot rather than pinning the first run's physical snapshot. Broker wake-ups remain
+`inference_state` from the inherited or overridden selection. This creation
+snapshot is distinct from the prepared operation used for dispatch; see
+[Runtime Resolve](../models/selection.md#runtime-resolve). At activation the
+child Run records requested profile intent separately from prepared operation
+state. Later `followup_task` runs carry no profile override and use normal
+Session-applied precedence. Broker wake-ups remain
 payload-free; recovery is based on persisted input buffers and `agent_sessions.run_state`.
 
 Every InputBuffer records producer-owned scheduling intent. User, Goal, action, spawn, and follow-up
@@ -224,15 +230,22 @@ AgentMailbox database admission and safe result text but retain their distinct
 parent-ineligibility and User Stop behavior.
 
 `spawn_agent` currently supports only `agent_type = default`; unsupported values fail as tool errors.
-Its `fork_turns` parameter defaults to `all`, so the child starts with the parent's current
-model-visible context unless the caller explicitly selects no context or a bounded number of turns.
+Its `fork_turns` parameter defaults to `all`, which copies the parent's current
+model-visible history from its model-input head. Use `none` for no history or a
+positive integer string to select recent history at turn-marker boundaries.
+Forked file parts are degraded rather than copied as live file inputs.
 The dynamic tool description lists only Agent-owned selectable model options whose
-`settings.subagent_enabled` is true. Each eligible entry includes its label, explicit reasoning-effort
+option-level `subagent_enabled` is true. Each eligible entry includes its label, explicit reasoning-effort
 values, and optional `subagent_guidance`; disabled entries and their guidance are not disclosed. The
 same filtered set validates explicit `model_target_label` values. Missing and disabled labels return
 the same unavailable-override tool error before durable child creation. Omitting the target label,
 including an effort-only override, retains parent-target inheritance even when the inherited option is
 disabled. When every option is disabled, the tool advertises inheritance only.
+`all` rejects either profile override. With any other fork choice, a target-only
+override normalizes the parent's resolved effort against the target option's
+Primary candidate; explicit effort is validated exactly. An effort-only
+override keeps the prepared parent target. Validation precedes durable child
+creation.
 Before creating a child, `spawn_agent` enforces the Agent's `subagent_settings` while holding a
 row lock on the root `SessionAgent`, so parallel spawn calls in the same root tree serialize before
 capacity is checked. `max_subagents` limits active subagents across the root `SessionAgent` tree; a
