@@ -20,6 +20,7 @@ from azents.repos.agent_vault_requests import (
     VaultRequestView,
 )
 from azents.repos.mailbox.admission import MailboxAdmissionRepository
+from azents.utils.logging import content_safe_exception_diagnostic
 
 logger = logging.getLogger(__name__)
 
@@ -44,12 +45,17 @@ class VaultRequestInvalidation:
                 )
         except asyncio.CancelledError:
             raise
-        except Exception:
+        except Exception as exc:
+            diagnostic = content_safe_exception_diagnostic(
+                exc, message="Vault request status broadcast unavailable"
+            )
             logger.warning(
                 "Vault request status broadcast unavailable",
+                exc_info=diagnostic.exc_info,
                 extra={
                     "session_id": change.session_id,
                     "request_id": change.request_id,
+                    **diagnostic.log_fields(),
                 },
             )
 
@@ -86,10 +92,18 @@ class AgentVaultRequestService:
                 )
         except asyncio.CancelledError:
             raise
-        except Exception:
+        except Exception as exc:
+            diagnostic = content_safe_exception_diagnostic(
+                exc, message="Vault request wake signal unavailable"
+            )
             logger.warning(
                 "Vault request completion committed without a confirmed wake signal",
-                extra={"session_id": scope.session_id, "request_id": request_id},
+                exc_info=diagnostic.exc_info,
+                extra={
+                    "session_id": scope.session_id,
+                    "request_id": request_id,
+                    **diagnostic.log_fields(),
+                },
             )
         await self.invalidation.publish(
             VaultRequestChange(scope.session_id, request_id)
