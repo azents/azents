@@ -821,6 +821,8 @@ async def test_open_navigation_dialog_returns_current_resources_without_deadlock
     tmp_path: Path,
 ) -> None:
     a = authority(tmp_path)
+    # Bound dialog handoff separately from native browser and profile startup.
+    await manager._context(a)
     opened = await asyncio.wait_for(
         manager.execute(BrowserOpenCommand(a, None, site + "/initial-dialog", None)), 5
     )
