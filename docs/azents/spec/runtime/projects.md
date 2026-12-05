@@ -14,6 +14,8 @@ Owns which filesystem paths enter a Session’s working context, automatic Proje
 
 - [Runtime persistence](../flow/agent-runtime-persistence.md)
 - [Durable Session actions](../execution/actions.md)
+- [Session archive and purge](../execution/session-lifecycle.md#archive-pinning-retention-and-purge)
+- [Runner Git operations](../flow/agent-runtime-control.md#runner-contract)
 - [Instructions and Skills](../tools/instructions.md)
 - [Workspaces and membership](../domain/workspace.md)
 - [Agent](../domain/agent.md)
@@ -154,7 +156,13 @@ Agent Workspace Project is a boundary registry explicitly registered by user for
   presented by the service; no filesystem/Runtime callbacks or live database
   handles cross the repository boundary.
 - `DELETE /chat/v1/agents/{agent_id}/sessions/{session_id}/projects/{project_id}` removes only the selected Session's shared context registry row. Filesystem folder deletion is destructive and not included. Azents-owned worktree cleanup is a separate explicit cleanup or archive-time best-effort lifecycle based on `session_agent_context_git_worktrees` ownership metadata, not on the Project registry row alone. Retention purge deletes only the allocation row and never accesses Runtime or Git state.
-- `POST /chat/v1/agents/{agent_id}/sessions/{session_id}/git-worktree/cleanup` requests destructive cleanup for Azents-owned worktree allocations. When `project_id` is supplied, cleanup is scoped to the allocation linked to that session Project; otherwise cleanup covers all non-cleaned allocations for the session. Cleanup validates session ownership, containment under `<current-agent-workspace>/.azents/worktrees`, branch name presence, and Azents-created branch ownership before calling Runner Git cleanup. Successful cleanup removes the Git worktree without force, deletes the Azents-created branch, removes the catalog entry, deletes the linked session Project row, and best-effort removes the empty session-scoped worktree parent directory. Failure or cancellation of that final empty-parent removal does not revert otherwise confirmed Git cleanup.
+- `POST /chat/v1/agents/{agent_id}/sessions/{session_id}/git-worktree/cleanup`
+  requests non-force checkout removal followed by deletion of the recorded
+  Azents-created branch. When `project_id` is supplied, cleanup is scoped to its
+  linked allocation; otherwise it covers the Session's non-cleaned allocations.
+  The response acknowledges the request, not completed Git operations. Background
+  cleanup checks [allocation ownership and containment](#managed-worktree-allocation-ownership)
+  before calling the Runner.
 - `cleanup_orphan_git_worktrees` is a parameterless, explicit chat TurnAction rather than a direct
   destructive REST route. It is scoped to the invoking Session's current Runtime and may force-remove
   dirty or untracked Azents-managed worktrees that are not connected to any active root Session while
@@ -215,33 +223,39 @@ removal instead of dispatching per-Session folder deletion. Retention purge rema
 
 ## Git worktree-created Projects
 
-A Git worktree-created Project is an Agent Workspace Project whose directory is created under the Azents reserved worktree root for one non-primary AgentSession. The source Project path must be an existing Git repository reachable inside the Agent Runtime workspace. The selected starting ref is resolved by Runner Git operations, and creation uses a generated branch/worktree path based on the session handle and source repository leaf. The unsuffixed repository leaf is used whenever that directory name is available. Directory collisions select the lowest available numeric suffix starting at `-2`, while branch collisions advance their suffix independently. A cleaned allocation releases its directory name, while recorded branch names remain reserved independently. The persisted allocation records the final names.
+A Git worktree-created Project is a checkout under the owning Session working
+folder's `worktrees/` directory. The Runner resolves the starting ref in the
+source Git repository. The unsuffixed repository leaf is used whenever that
+directory name is available; directory collisions use the lowest available
+numeric suffix starting at `-2`. Generated branch suffixes advance
+independently. A cleaned allocation releases its directory name, while
+branch names remain reserved by retained allocations. The allocation records
+the final names.
 
 A non-primary session can own a Git worktree allocation created by a `create_git_worktree` setup action. The action is stored as an ordered `action_message` input before the first user message and is consumed without appending an `action_message` transcript event. Preparation durably claims execution by `mailbox_item_id` before deleting the buffer. Successful action execution invalidates the prepared context until the worktree path is created, registered as the session Project, and the next processing boundary rebuilds context; failed action execution is terminal, appends durable result history, and FIFO input processing continues.
 
-Each created worktree is prompt-eligible only through its context-owned `SessionWorkspaceProject` projection, just like manually selected Projects. The `SessionGitWorktree` row is retained for lifecycle and cleanup, and links to the registered Project row after registration succeeds. Explicit user-requested cleanup remains session-scoped. After a Session archive transaction commits, archive makes one forced best-effort pass over every non-cleaned root-tree allocation. Successful cleanup removes the owned worktree and Azents-created branch, removes the session-scoped reserved worktree parent directory when it becomes empty, deletes catalog and linked Project rows, and marks the allocation cleaned. Failure is recorded and logged but does not fail archive or schedule retry. Durable purge does not inspect or remove physical worktrees and deletes allocation rows through database finalization regardless of cleanup status.
+Each created worktree is prompt-eligible only through its registered
+`SessionWorkspaceProject` in the shared context. The linked `SessionGitWorktree`
+allocation remains the authority for [owned cleanup](#managed-worktree-allocation-ownership).
 
-The dynamic worktree Toolkit exposes both `create_git_worktree` and
-`remove_git_worktree` independently of current Project or allocation eligibility.
-Admission still revalidates the exact Session context, Runtime and Project or
-allocation authority; visibility alone does not authorize an operation.
+An eligible root or subagent can also create a checkout on demand through the
+[Agent worktree tools](#agent-worktree-tools). Execution revalidates the
+registered source Project and probes it for Git identity. A linked source
+supplies its own `HEAD` when no ref was requested, even though the Runner uses
+the backing repository as the anchor. An explicit branch must be valid and new.
+Confirmed creation leaves the source registered and adds the new checkout as a
+shared Project, updates the catalog, and refreshes filesystem Skill projection
+for the fresh continuation Run.
 
-An eligible root or subagent may also create a worktree on demand from an exact Git Project already
-registered in its shared current Session context. The Agent-facing action pins the source Project
-identity at admission, revalidates it before Runner mutation, defaults an omitted starting ref to that
-Project worktree's current `HEAD`, and may generate a collision-free branch. Confirmed creation leaves
-the source Project unchanged, registers the generated checkout as an additional shared Session
-Project, updates the Agent Project Catalog, and refreshes filesystem Skill projection for the fresh
-continuation Run.
-
-Agent-requested removal is authorized only for an exact non-cleaned `SessionGitWorktree` allocation
-linked to an exact current-context Project. It shares the managed-path claim boundary with manual and
-archive cleanup, but its semantics are branch-preserving. Non-force removal refuses dirty or
-untracked content without changing the Project or allocation. Explicit force may discard that
-checkout content. After Runner confirms removal or absence, the service removes the linked Project
-and catalog entry, refreshes Skill projection, and marks the allocation cleaned while retaining its
-source and preserved branch metadata. It never calls branch deletion. Archive skips that cleaned
-allocation, so it cannot later delete the branch preserved by the Agent-facing removal.
+Agent-requested removal requires an exact `ready` allocation linked to the
+current-context Project. After claiming the path, it inspects physical and Git
+registration identity. Non-force removal refuses dirty or untracked content;
+explicit force allows discarding that content but does not waive identity
+checks. The executor revalidates authority before the Runner mutates Git.
+After confirmed removal or absence, it unregisters the Project and catalog
+entry and marks the allocation cleaned, retaining source and branch metadata.
+It then refreshes the Skill projection. The checkout operation never deletes
+the branch; the archive pass skips successfully cleaned allocations.
 
 ## Agent Project Catalog operation boundaries
 
@@ -283,17 +297,27 @@ waits.
 
 ## Managed worktree allocation ownership
 
-`session_agent_context_git_worktrees` is the cleanup authority for Azents-owned worktrees. It stores the source
-Project path, starting ref, generated worktree path, generated branch name, base commit, status,
-failure summary, cleanup summary, and the owning action execution when the worktree came from a
-TurnAction. Worktree creation uses typed Runner Git operations, registers exactly the created path in
+`session_agent_context_git_worktrees` is the cleanup authority for Azents-owned
+worktrees. Each allocation belongs to the shared SessionAgent context and
+records its creating participant, source, ref, checkout path, branch
+provenance, base commit, lifecycle state, and nullable action execution.
+Worktree creation uses typed Runner Git operations, registers exactly the created path in
 `session_agent_context_projects`, and upserts the Agent Project catalog entry without updating
 last-created-session defaults. Existing Project selections still refresh presets/defaults directly;
 worktree actions refresh source-path presets and register only the created worktree path as prompt
-context. Generated paths are allocated under
-`<current-agent-workspace>/.azents/worktrees/<session-handle>/`. The ownership row,
-not reserved-root membership or `session_agent_context_projects`, is required
-before destructive cleanup can remove a path or branch.
+context.
+
+Owned cleanup checks the allocation and recorded Azents-created branch, and
+validates the checkout as a child of the bound working folder's `worktrees/`
+directory or within the legacy `<current-agent-workspace>/.azents/worktrees`
+root. A registered Project or a matching path alone does not authorize owned
+cleanup. Agent removal and Session cleanup coordinate on the managed
+Runtime/path claim. A contended Agent removal fails before Git mutation; the
+archive pass skips a claim it cannot acquire. The branch-deleting Session
+cleanup paths remove the catalog and linked Project and mark the allocation
+cleaned after confirmed Git steps. Only legacy cleanup attempts to remove
+the empty reserved worktree parent; the canonical working folder has its own
+[archive lifecycle](../execution/session-lifecycle.md#archive-pinning-retention-and-purge).
 
 ## Agent worktree tools
 
@@ -305,15 +329,17 @@ restricted to External Channel Sessions and carries no requester identity.
 It exposes:
 
 - `create_git_worktree(source_project_path, starting_ref?, branch_name?)`, which accepts only an
-  exact Git Project already registered in the current shared Session context; and
-- `remove_git_worktree(worktree_path, force=false)`, which accepts only an exact current-context
-  Project linked to a non-cleaned Azents-managed worktree allocation.
+  exact Project already registered in the current shared Session context and
+  verifies its Git identity at execution; and
+- `remove_git_worktree(worktree_project_path, force=false)`, which requires the
+  exact current-context Project and its `ready` Azents-managed allocation.
 
 Both handlers normalize paths against current Runner Workspace evidence, pin Project/allocation,
 context, Session, Run, and client call identities, and enqueue a dedicated internal TurnAction. The
 tool result reports durable acceptance only. Git inspection and mutation occur later in the action
-executor under current authority. The bridge idempotency key is derived from Session ID, Run ID, tool
-name, and client call ID, so duplicate execution of one admitted call returns the same request.
+executor under current authority. The bridge idempotency key is derived from
+Session ID, Run ID, tool name, and client call ID. Matching admissions reuse
+the same pending request; that identity cannot carry a different payload.
 
 Each Run owns an internal `TurnActionBridgeBoundary` shared only by this Toolkit and Engine
 execution. After admission the boundary forces one action-input poll after the foreground tool batch,
@@ -334,3 +360,4 @@ claim through current callers, models and tests.
 - [`python/apps/azents/src/azents/repos/session_working_folder_setup.py`](../../../../python/apps/azents/src/azents/repos/session_working_folder_setup.py)
 - [`python/apps/azents/src/azents/repos/agent_workspace_access.py`](../../../../python/apps/azents/src/azents/repos/agent_workspace_access.py)
 - [`python/apps/azents/src/azents/core/session_workspace_paths.py`](../../../../python/apps/azents/src/azents/core/session_workspace_paths.py)
+- [Managed worktree admissions and settlement](../../../../python/apps/azents/src/azents/repos/session_git_worktree/operations.py)
