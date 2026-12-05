@@ -1,6 +1,7 @@
 """Listener-free tests for the Terminal journey's typed ingress observations."""
 
 import json
+from contextlib import ExitStack, nullcontext
 from unittest.mock import Mock
 
 import pytest
@@ -114,7 +115,9 @@ def test_fake_wire_handshake_preserves_replay_and_binary_acknowledgements(
         final_frame,
         json.dumps({"type": "replay_end", "maximum_sequence": 2}),
     ]
-    monkeypatch.setattr(terminal, "ws_connect", Mock(return_value=connection))
+    monkeypatch.setattr(
+        terminal, "ws_connect", Mock(return_value=nullcontext(connection))
+    )
     issued = Mock(status=RuntimeTerminalTicketStatus.ISSUED, ticket="fixture-ticket")
     api = Mock()
     api.terminal_v1_issue_terminal_ticket.return_value = issued
@@ -142,7 +145,9 @@ def test_fake_wire_handshake_preserves_replay_and_binary_acknowledgements(
 def test_fake_wire_consumers_use_typed_exit_and_ack_output() -> None:
     connection = Mock(spec=ClientConnection)
     accepted = terminal._AcceptedTerminal("terminal", 1, "/fixture", 1, 0)
-    socket = terminal._TerminalSocket(connection, accepted, output_sequence=0)
+    socket = terminal._TerminalSocket(
+        connection, accepted, output_sequence=0, resources=ExitStack()
+    )
     connection.recv.side_effect = [
         json.dumps(_CONTROLS[9]),
         terminal._FRAME_HEADER.pack(1, 2, 1) + b"marker",
