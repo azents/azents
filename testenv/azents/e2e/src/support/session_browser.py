@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Mapping
+from contextlib import ExitStack
 from dataclasses import asdict
 from typing import Annotated, Literal
 
@@ -70,8 +71,9 @@ _EVENT = TypeAdapter(
 class BrowserSocket:
     """Use fresh normal Chat tickets and acknowledge only received native frames."""
 
-    def __init__(self, connection: ClientConnection) -> None:
+    def __init__(self, connection: ClientConnection, resources: ExitStack) -> None:
         self.connection = connection
+        self.resources = resources
         self.status: BrowserStatus | None = None
         self.frame: ViewerFrame | None = None
         self.sequence = 0
@@ -96,14 +98,16 @@ class BrowserSocket:
         socket_url = public_url.replace("http://", "ws://").replace(
             "https://", "wss://"
         )
-        connection = connect(
-            f"{socket_url}{resource_path}/ws",
-            origin=Origin(origin),
-            subprotocols=[Subprotocol("azents.browser.v1")],
-            open_timeout=10,
-            max_size=MAX_VIEWER_MESSAGE_BYTES,
-        )
-        try:
+        with ExitStack() as resources:
+            connection = resources.enter_context(
+                connect(
+                    f"{socket_url}{resource_path}/ws",
+                    origin=Origin(origin),
+                    subprotocols=[Subprotocol("azents.browser.v1")],
+                    open_timeout=10,
+                    max_size=MAX_VIEWER_MESSAGE_BYTES,
+                )
+            )
             connection.send(
                 json.dumps(
                     {
@@ -113,17 +117,15 @@ class BrowserSocket:
                     }
                 )
             )
-            client = cls(connection)
+            client = cls(connection, resources)
             client.next_frame()
             assert client.status is not None
             assert client.status.state == "connected"
             assert client.status.target == target
             assert client.frame is not None
             assert client.frame.target == target
+            client.resources = resources.pop_all()
             return client
-        except BaseException:
-            connection.close()
-            raise
 
     def receive(
         self, *, timeout: float
@@ -193,4 +195,4 @@ class BrowserSocket:
             assert ack.accepted, ack.reason_code
 
     def close(self) -> None:
-        self.connection.close()
+        self.resources.close()
