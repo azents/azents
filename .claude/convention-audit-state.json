@@ -1,15 +1,13 @@
 {
   "change_checkpoint": {
-    "checked_at": "2026-11-28T15:13:27Z",
+    "checked_at": "2026-12-05T15:10:04Z",
     "checked_ruleset_revisions": [
-      "1a20f0b0040f5867251874f2f51afde1051e59c29a1aea59650e93daeb66ce9d",
       "1d067a0bb3a3188458067a5f54711c4479ee82b90521a3a266174802290db720",
       "6d3a3bafea19886f6349ad8fbc162b1a37f3fd7dafa6118e96852f0f7fd800e1",
       "a17cf7d88595dc5ac405abbff7fd713dd139c90ec09c0e87131f53bec14f7f8c",
-      "ce4ed60d01f8f4493abdc5e541c07f524f0511ffeab06c8e6fca47ed03366709",
       "dee40c24e2143112ee9589d8a267ff5294a635bdc89b2dfd91e79cd31396b1b7"
     ],
-    "checked_through_commit": "5592e90a44a0e171cc518ed25583914de2a44791"
+    "checked_through_commit": "e11e1ce25cc097656231b8c309d84dea016bd910"
   },
   "ranges": {
     ".::bucket-1-of-8": {
@@ -588,14 +586,14 @@
       "checked_through_commit": "5592e90a44a0e171cc518ed25583914de2a44791"
     },
     "python/libs/azents-admin-client/**::bucket-7-of-8": {
-      "checked_at": "2026-10-07T22:12:42Z",
-      "checked_ruleset_revision": "03a79b1cb3b0cd3fab3981885c9ee35e3094d6ee83a993eda8955c559bc5a525",
-      "checked_through_commit": "9ebc05b09f32f94e3acb68b712a127455df2cd49"
+      "checked_at": "2026-12-05T15:10:04Z",
+      "checked_ruleset_revision": "1d067a0bb3a3188458067a5f54711c4479ee82b90521a3a266174802290db720",
+      "checked_through_commit": "e11e1ce25cc097656231b8c309d84dea016bd910"
     },
     "python/libs/azents-admin-client/**::bucket-8-of-8": {
-      "checked_at": "2026-10-07T22:12:42Z",
-      "checked_ruleset_revision": "03a79b1cb3b0cd3fab3981885c9ee35e3094d6ee83a993eda8955c559bc5a525",
-      "checked_through_commit": "9ebc05b09f32f94e3acb68b712a127455df2cd49"
+      "checked_at": "2026-12-05T15:10:04Z",
+      "checked_ruleset_revision": "1d067a0bb3a3188458067a5f54711c4479ee82b90521a3a266174802290db720",
+      "checked_through_commit": "e11e1ce25cc097656231b8c309d84dea016bd910"
     },
     "python/libs/azents-llm-contract/**::bucket-1-of-8": {
       "checked_at": "2026-10-30T22:06:06Z",
@@ -628,29 +626,29 @@
       "checked_through_commit": "413ee6d7ec829012ea58c401ee3e89253533b57a"
     },
     "python/libs/azents-public-client/**::bucket-1-of-8": {
-      "checked_at": "2026-10-07T22:12:42Z",
-      "checked_ruleset_revision": "03a79b1cb3b0cd3fab3981885c9ee35e3094d6ee83a993eda8955c559bc5a525",
-      "checked_through_commit": "9ebc05b09f32f94e3acb68b712a127455df2cd49"
+      "checked_at": "2026-12-05T15:10:04Z",
+      "checked_ruleset_revision": "1d067a0bb3a3188458067a5f54711c4479ee82b90521a3a266174802290db720",
+      "checked_through_commit": "e11e1ce25cc097656231b8c309d84dea016bd910"
     },
     "python/libs/azents-public-client/**::bucket-2-of-8": {
-      "checked_at": "2026-10-08T22:27:37Z",
-      "checked_ruleset_revision": "03a79b1cb3b0cd3fab3981885c9ee35e3094d6ee83a993eda8955c559bc5a525",
-      "checked_through_commit": "b06372fc7d38d2cd9b391095deab8ec828fda4e9"
+      "checked_at": "2026-12-05T15:10:04Z",
+      "checked_ruleset_revision": "1d067a0bb3a3188458067a5f54711c4479ee82b90521a3a266174802290db720",
+      "checked_through_commit": "e11e1ce25cc097656231b8c309d84dea016bd910"
     },
     "python/libs/azents-public-client/**::bucket-3-of-8": {
-      "checked_at": "2026-10-08T22:27:37Z",
-      "checked_ruleset_revision": "03a79b1cb3b0cd3fab3981885c9ee35e3094d6ee83a993eda8955c559bc5a525",
-      "checked_through_commit": "b06372fc7d38d2cd9b391095deab8ec828fda4e9"
+      "checked_at": "2026-12-05T15:10:04Z",
+      "checked_ruleset_revision": "1d067a0bb3a3188458067a5f54711c4479ee82b90521a3a266174802290db720",
+      "checked_through_commit": "e11e1ce25cc097656231b8c309d84dea016bd910"
     },
     "python/libs/azents-public-client/**::bucket-4-of-8": {
-      "checked_at": "2026-10-08T22:27:37Z",
-      "checked_ruleset_revision": "03a79b1cb3b0cd3fab3981885c9ee35e3094d6ee83a993eda8955c559bc5a525",
-      "checked_through_commit": "b06372fc7d38d2cd9b391095deab8ec828fda4e9"
+      "checked_at": "2026-12-05T15:10:04Z",
+      "checked_ruleset_revision": "1d067a0bb3a3188458067a5f54711c4479ee82b90521a3a266174802290db720",
+      "checked_through_commit": "e11e1ce25cc097656231b8c309d84dea016bd910"
     },
     "python/libs/azents-public-client/**::bucket-5-of-8": {
-      "checked_at": "2026-10-08T22:27:37Z",
-      "checked_ruleset_revision": "03a79b1cb3b0cd3fab3981885c9ee35e3094d6ee83a993eda8955c559bc5a525",
-      "checked_through_commit": "b06372fc7d38d2cd9b391095deab8ec828fda4e9"
+      "checked_at": "2026-12-05T15:10:04Z",
+      "checked_ruleset_revision": "1d067a0bb3a3188458067a5f54711c4479ee82b90521a3a266174802290db720",
+      "checked_through_commit": "e11e1ce25cc097656231b8c309d84dea016bd910"
     },
     "python/libs/azents-public-client/**::bucket-6-of-8": {
       "checked_at": "2026-10-08T22:27:37Z",
