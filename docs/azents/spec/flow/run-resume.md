@@ -305,8 +305,10 @@ survives live-row deletion through its nullable `ON DELETE SET NULL` reference.
 Takeover never resumes pending or running operation work. The side effect may have completed before
 the previous worker lost its result, so the new owner settles it as cancelled without calling
 its handler. Running workers process newly admitted TurnActions at
-model-call turn boundaries instead of waiting for run completion. If a Project-mutating action
-completes, the same active run rebuilds model/tool context before its next model call. A failed or
+model-call turn boundaries instead of waiting for run completion. An ordinary
+Project-mutating action can invalidate context and rebuild it within the same
+Run. The [Agent worktree bridge](../runtime/projects.md#agent-worktree-tools)
+instead delivers the outcome to a fresh Run. A failed or
 cancelled action is terminal, is not retried or discarded, and FIFO processing may continue to later
 pending input.
 
