@@ -223,9 +223,10 @@ removal instead of dispatching per-Session folder deletion. Retention purge rema
 
 ## Git worktree-created Projects
 
-A Git worktree-created Project is a checkout under the owning Session working
-folder's `worktrees/` directory. The Runner resolves the starting ref in the
-source Git repository. The unsuffixed repository leaf is used whenever that
+New worktree Projects are created under the owning Session working folder's
+`worktrees/` directory. Existing registered worktrees can still be under the
+[legacy managed root](#managed-worktree-allocation-ownership). The Runner
+resolves the starting ref in the source Git repository. The unsuffixed repository leaf is used whenever that
 directory name is available; directory collisions use the lowest available
 numeric suffix starting at `-2`. Generated branch suffixes advance
 independently. A cleaned allocation releases its directory name, while
