@@ -1,6 +1,7 @@
 """Value-free, deterministic cumulative ACK and idle-flush boundary checks."""
 
 import json
+from contextlib import ExitStack
 from unittest.mock import Mock
 
 import pytest
@@ -43,6 +44,7 @@ def _socket(connection: ClientConnection) -> terminal._TerminalSocket:
             replay_maximum_sequence=0,
         ),
         output_sequence=0,
+        resources=ExitStack(),
     )
 
 

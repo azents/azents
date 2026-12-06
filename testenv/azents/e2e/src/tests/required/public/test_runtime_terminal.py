@@ -6,6 +6,7 @@ import json
 import re
 import struct
 import time
+from contextlib import ExitStack
 from dataclasses import dataclass
 from typing import Annotated, Callable, Literal, NamedTuple
 from urllib.parse import quote
@@ -537,8 +538,10 @@ class _TerminalSocket:
         accepted: _AcceptedTerminal,
         *,
         output_sequence: int,
+        resources: ExitStack,
     ) -> None:
         self.connection = connection
+        self.resources = resources
         self.accepted = accepted
         self.input_sequence = accepted.next_input_sequence
         self.resize_sequence = 0
@@ -568,17 +571,29 @@ class _TerminalSocket:
         )
         assert issued.status is RuntimeTerminalTicketStatus.ISSUED
         assert issued.ticket is not None
-        connection = ws_connect(
-            _websocket_url(
-                server_url=server_url,
-                workspace=workspace,
-                ticket=issued.ticket,
-            ),
-            origin=Origin(origin.rstrip("/")),
-            subprotocols=[Subprotocol(_SUBPROTOCOL)],
-            compression=None,
-            ping_interval=None,
-        )
+        with ExitStack() as resources:
+            connection = resources.enter_context(
+                ws_connect(
+                    _websocket_url(
+                        server_url=server_url,
+                        workspace=workspace,
+                        ticket=issued.ticket,
+                    ),
+                    origin=Origin(origin.rstrip("/")),
+                    subprotocols=[Subprotocol(_SUBPROTOCOL)],
+                    compression=None,
+                    ping_interval=None,
+                )
+            )
+            return cls._attach(connection, resources, last_output_sequence)
+
+    @classmethod
+    def _attach(
+        cls,
+        connection: ClientConnection,
+        resources: ExitStack,
+        last_output_sequence: int | None,
+    ) -> "_TerminalSocket":
         connection.send(
             json.dumps(
                 {
@@ -629,12 +644,15 @@ class _TerminalSocket:
                     connection,
                     accepted,
                     output_sequence=max(output_sequence, replay_maximum),
+                    resources=resources.pop_all(),
                 )
 
     def close(self) -> None:
         """Close the browser attachment without terminating the PTY."""
-        self._flush_output_ack()
-        self.connection.close()
+        try:
+            self._flush_output_ack()
+        finally:
+            self.resources.close()
 
     def send(self, data: bytes) -> None:
         """Send one ordered opaque input frame."""
