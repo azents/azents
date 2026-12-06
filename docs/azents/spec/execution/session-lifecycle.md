@@ -59,9 +59,13 @@ and recovery boundaries can reject it without resolving the tree again. Zero-day
 the archive transaction and only makes the root eligible for the next asynchronous purge pass.
 Archive preserves durable transcript data, run rows, and file metadata. After the complete archive
 transaction commits, it makes one best-effort forced cleanup attempt for every non-cleaned
-Azents-owned worktree allocation in the root tree. The attempt may remove modified or untracked
-contents, the Azents-created branch, linked Project and catalog rows, and an empty session-scoped
-worktree parent directory. Runtime unavailability, Git failure, ownership mismatch, or any other
+Azents-owned worktree allocation in the root tree. The pass skips paths already
+claimed by another operation, and can remove modified or untracked contents,
+the Azents-created branch, and linked Project and catalog rows. An empty
+reserved worktree parent is removed only for
+[legacy allocations](../runtime/projects.md#managed-worktree-allocation-ownership);
+the canonical working folder is handled by its own archive cleanup. Runtime
+unavailability, Git failure, ownership mismatch, or any other
 cleanup failure is logged and may remain in allocation state, but it does not roll back archive,
 change the successful response, or create retention retry work. A crash or cancellation after commit
 may skip the attempt. Restore does not recreate a worktree removed during archive.
