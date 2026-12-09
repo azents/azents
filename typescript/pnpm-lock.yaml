@@ -91,7 +91,7 @@ importers:
         version: 0.0.1
       superjson:
         specifier: ^2.2.6
-        version: 2.2.6
+        version: 2.2.7
       zod:
         specifier: ^4.4.3
         version: 4.6.7
@@ -336,7 +336,7 @@ importers:
         version: 0.0.1
       superjson:
         specifier: ^2.2.6
-        version: 2.2.6
+        version: 2.2.7
       zod:
         specifier: ^4.4.3
         version: 4.6.7
@@ -3938,6 +3938,7 @@ packages:
   glob@13.0.7:
     resolution: {integrity: sha512-wfsFgXQ8A3SEI9XGf7Nl3Y9l7ffSrGh7SUCT7vU/2CzYPep9kjxAn1S40F9OPKxAMGCVl7HtNlJhrCJUeUq83g==}
     engines: {node: 18 || 20 || >=22}
+    deprecated: Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
 
   globals@16.4.0:
     resolution: {integrity: sha512-ob/2LcVVaVGCYN+r14cnwnoDPUufjiYgSqRhiFD0Q1iI4Odora5RE8Iv1D24hAz5oMophRGkGz+yuvQmmUMnMw==}
@@ -5437,8 +5438,8 @@ packages:
     peerDependencies:
       postcss: ^8.3.3
 
-  superjson@2.2.6:
-    resolution: {integrity: sha512-H+ue8Zo4vJmV2nRjpx86P35lzwDT3nItnIsocgumgr0hHMQ+ZGq5vrERg9kJBo5AWGmxZDhzDo+WVIJqkB0cGA==}
+  superjson@2.2.7:
+    resolution: {integrity: sha512-QK/H+tosbovdRvIuGqcWn8g3IxPZY7B8ZPowCAmWsV8bPvCk+bGMlZt90C4AxZjnzMO2WBRDacr1+0i1AOy/5g==}
     engines: {node: '>=16'}
 
   supports-color@8.1.1:
@@ -11245,7 +11246,7 @@ snapshots:
     dependencies:
       postcss: 8.5.32
 
-  superjson@2.2.6:
+  superjson@2.2.7:
     dependencies:
       copy-anything: 4.1.5
 
