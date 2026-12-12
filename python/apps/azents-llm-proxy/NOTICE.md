@@ -2,9 +2,8 @@
 
 The Azents extension is MIT-licensed. Its inference server is the original
 LiteLLM Proxy from Berri AI, installed from the published PyPI wheel
-`litellm==1.110.2`. The exact registry artifact hashes are in `uv.lock`.
-This stable release includes ChatGPT request-credential forwarding (upstream
-PR #41522) and permits patched filelock through upstream PR #49137.
+`litellm==1.112.5`. The exact registry artifact hashes are in `uv.lock`.
+This stable release uses `meteorjson` instead of `orjson`.
 
 LiteLLM's original notice identifies its non-Enterprise sources as MIT-licensed.
 The wheel's license and dependency notices remain installed in distribution

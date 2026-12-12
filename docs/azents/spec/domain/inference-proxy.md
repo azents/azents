@@ -160,10 +160,10 @@ No built-in limit is represented as a cluster-wide guarantee without shared coor
 
 ## Packaging and deployment
 
-The exact published stable PyPI wheel is `litellm==1.110.2`, locked with registry
-artifact hashes. It includes upstream ChatGPT request-credential forwarding PR41522
-and permits patched filelock through PR49137. Request authentication, concurrent
-account isolation and native stream privacy remain covered by the Proxy tests.
+The exact published stable PyPI wheel is `litellm==1.112.5`, locked with registry
+artifact hashes. The Proxy uses `meteorjson` for SDK JSON handling without
+installing `orjson`. Request authentication, concurrent account isolation and
+native stream privacy remain covered by the Proxy tests.
 
 The MIT-covered core is installed without the Enterprise-pulling `proxy` extra.
 The runtime audit checks exact release identity, original MIT notice, absent
