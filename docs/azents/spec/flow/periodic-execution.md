@@ -65,12 +65,10 @@ Task dispatcher definition.
 summary and has no external network dependency.
 
 `compacted_event_cleanup` runs every five minutes with a two-minute timeout and
-bounded retry backoff from one to thirty minutes. It deletes at most 1,000 expired
-pre-head events per pass, using first compaction displacement age and the current
-independent lifecycle retention setting. Unlimited (the default) skips deletion.
-The pass holds a shared settings lock, locks eligible event rows with skip-locked,
-waits for the ModelFile GC cursor and protects pending/running Run input
-references. Its summary reports `deleted_count`, `limit_reached` and `unlimited`.
+bounded retry backoff from one to thirty minutes. It applies the
+[compacted-event retention policy](../domain/system-settings.md#compacted-event-retention-policy)
+under a shared settings lock, locking eligible event rows with skip-locked.
+Its summary reports `deleted_count`, `limit_reached` and `unlimited`.
 
 The existing six-hour `model_catalog_system_projection` task collects bounded inert
 source JSON, prepares exact per-model normalized prices and system projections, and
@@ -279,10 +277,14 @@ Each pass is bounded and may process:
 - AgentSession ModelFile GC cursor ranges where `model_file_gc_cursor_event_id` is absent or precedes `model_input_head_event_id`; and
 - durable superseded-Agent-avatar cleanup jobs created atomically by committed avatar replacement or removal.
 
-ModelFile GC scans events in `(cursor_event_id, head_event_id]`, extracts FilePart `model_file_id`s,
-marks available unpinned ModelFiles deleted, attempts blob deletion, and advances the session GC cursor
-only through the processed range. Access denial is metadata-driven; failed blob deletion is logged and
-can be retried by a later pass.
+ModelFile GC scans bounded batches of non-reverted events in
+`(cursor_event_id, head_event_id]` and extracts FilePart `model_file_id`s. It
+marks available unpinned ModelFiles deleted. If any referenced file in that
+Session remains available (for example, because it is pinned), the cursor
+does not advance for that batch. Otherwise the cursor advances through the
+processed range. Access denial is metadata-driven. Blob deletion is tracked
+separately and retried on failure; the cursor and later event cleanup do not
+wait for object-store deletion to succeed.
 
 Cleanup treats Exchange source provenance and ModelFile Run lineage as descriptive durable metadata,
 not User or execution authority. It never chooses a sender, uploader, creator, requester, Workspace
