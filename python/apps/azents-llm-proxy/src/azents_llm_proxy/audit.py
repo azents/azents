@@ -27,8 +27,10 @@ def verify_core_composition() -> CoreComposition:
     if proxy.premium_user or proxy.enterprise_proxy_config is not None:
         raise RuntimeError("Unexpected Enterprise configuration in the Proxy artifact.")
     distribution = importlib.metadata.distribution("litellm")
-    if distribution.version != "1.110.2":
+    if distribution.version != "1.112.5":
         raise RuntimeError("The installed Proxy version differs from the audited pin.")
+    if importlib.util.find_spec("orjson") is not None:
+        raise RuntimeError("orjson is not part of the Proxy artifact.")
     if distribution.read_text("direct_url.json") is not None:
         raise RuntimeError(
             "The Proxy must be installed from its published registry release."
