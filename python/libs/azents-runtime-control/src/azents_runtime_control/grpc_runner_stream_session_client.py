@@ -236,6 +236,8 @@ class GrpcRunnerStreamSessionClient:
                 await failure_handler()
 
     async def _shutdown(self, *, propagate_receiver_error: bool) -> None:
+        if self.receiver_task is asyncio.current_task():
+            raise RuntimeError("Runner Web receiver cannot close its own session")
         async with self.shutdown_lock:
             async with self.condition:
                 if self.state is _ClientState.CLOSED:
@@ -243,32 +245,56 @@ class GrpcRunnerStreamSessionClient:
                 self.state = _ClientState.CLOSING
                 self._release_outbound()
                 receiver_task = self.receiver_task
-                self.receiver_task = None
-                self.condition.notify_all()
-            receiver_error: Exception | None = None
-            if receiver_task is not None:
-                if not receiver_task.done():
+                if receiver_task is not None and not receiver_task.done():
                     receiver_task.cancel()
+                self.condition.notify_all()
+            cleanup = asyncio.create_task(self._finish_shutdown(receiver_task))
+            cancellation: asyncio.CancelledError | None = None
+            while not cleanup.done():
+                try:
+                    # Waiting on the task's completion does not cancel it.
+                    await asyncio.wait((cleanup,))
+                except asyncio.CancelledError as error:
+                    if cancellation is None:
+                        cancellation = error
+            if cancellation is not None:
+                if not cleanup.cancelled():
+                    cleanup_error = cleanup.exception() or cleanup.result()
+                    if cleanup_error is not None:
+                        raise cancellation from cleanup_error
+                raise cancellation
+            receiver_error = cleanup.result()
+            if propagate_receiver_error and receiver_error is not None:
+                raise receiver_error
+
+    async def _finish_shutdown(
+        self, receiver_task: asyncio.Task[None] | None
+    ) -> Exception | None:
+        """Drain the owned receiver and close resources after shutdown is claimed."""
+        receiver_error: Exception | None = None
+        try:
+            if receiver_task is not None:
                 try:
                     await receiver_task
                 except asyncio.CancelledError:
+                    # This task is not cancelled by the shutdown caller.
                     pass
                 except Exception as error:
                     receiver_error = error
-            channel = self.channel
-            self.channel = None
+        finally:
+            channel, self.channel = self.channel, None
             try:
                 if channel is not None:
                     await channel.close()
             finally:
                 async with self.condition:
+                    self.receiver_task = None
                     self._release_outbound()
                     if self.accepted is not None and not self.accepted.done():
                         self.accepted.cancel()
                     self.state = _ClientState.CLOSED
                     self.condition.notify_all()
-            if propagate_receiver_error and receiver_error is not None:
-                raise receiver_error
+        return receiver_error
 
     def _release_outbound(self) -> None:
         """Release all exact queued process reservations before clearing."""
