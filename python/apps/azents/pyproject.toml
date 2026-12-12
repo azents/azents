@@ -75,7 +75,7 @@ dependencies = [
     "websockets==17.4",
     "discord-py==2.7.1",
     "slack-sdk==3.44.1",
-    "authlib==1.9.5",
+    "authlib==1.9.11",
     # Bounded document conversion and extraction (no OCR or macro execution)
     "markdown-it-py==4.2.0",
     "defusedxml==0.7.1",
