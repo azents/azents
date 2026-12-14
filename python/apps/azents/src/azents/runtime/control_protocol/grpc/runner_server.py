@@ -14,6 +14,7 @@ from typing import Protocol
 import grpc
 from azcommon.logging import bind_extra
 from azents_runtime_control.browser_configuration import decode_browser_configuration
+from azents_runtime_control.browser_contract import BrowserContractError
 from azents_runtime_control.browser_runner_wire import (
     browser_command_to_wire,
     decode_configured_browser_command,
@@ -895,7 +896,12 @@ class RuntimeRunnerControlGrpcServicer(
         if envelope.operation_type == "browser.configure":
             if envelope.payload.get("owner_session_id") is not None:
                 return None
-            if decode_browser_configuration(payload).intent_id != intent:
+            try:
+                request = decode_browser_configuration(payload)
+            except BrowserContractError:
+                # A queued request from an older controller may no longer decode.
+                return None
+            if request.intent_id != intent:
                 return None
         elif envelope.operation_type == "browser.configuration_status":
             if payload != {} or envelope.payload.get("owner_session_id") is not None:

@@ -1,10 +1,9 @@
-"""Native Patchright behavior and recovery from a retired engine selection."""
+"""Native Patchright profile and proxy behavior."""
 
 import socket
 from datetime import UTC, datetime
 from pathlib import Path
 
-import pytest
 from aiohttp import web
 from azents_runtime_control.browser_configuration import BrowserImplementation
 from azents_runtime_control.browser_contract import (
@@ -13,34 +12,11 @@ from azents_runtime_control.browser_contract import (
 )
 from browser_test import authority, observe, site, target
 
-from azents_runtime_runner.browser import BrowserFailure, RunnerBrowserManager
+from azents_runtime_runner.browser import RunnerBrowserManager
 from azents_runtime_runner.browser_input import BrowserInputKey
 
 # Imported pytest fixtures retain their original local HTTP-only implementation.
 __all__ = ["site"]
-
-
-async def test_legacy_selection_does_not_start_a_different_browser(
-    tmp_path: Path,
-) -> None:
-    profile = tmp_path / ".azents" / "browser-state-camoufox" / "fixture"
-    profile.parent.mkdir(parents=True)
-    profile.write_bytes(b"existing profile data")
-    manager = RunnerBrowserManager(
-        workspace_root=tmp_path,
-        proxy=None,
-        input_key=BrowserInputKey(),
-        implementation=BrowserImplementation.CAMOUFOX,
-    )
-    try:
-        with pytest.raises(BrowserFailure, match="only supports Patchright") as failure:
-            await manager.initialize()
-        assert failure.value.code == "browser_unavailable"
-        assert manager.driver is None and not manager.contexts
-        assert manager.display.process is None
-        assert profile.read_bytes() == b"existing profile data"
-    finally:
-        await manager.close()
 
 
 async def test_patchright_reuses_profiles_without_sharing_session_state(

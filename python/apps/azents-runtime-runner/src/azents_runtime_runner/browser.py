@@ -301,11 +301,6 @@ class RunnerBrowserManager:
         return resolved
 
     async def _initialize(self) -> BrowserDriver:
-        if self.implementation is not BrowserImplementation.PATCHRIGHT:
-            raise BrowserFailure(
-                "browser_unavailable",
-                "This Runtime Runner only supports Patchright.",
-            )
         async with self.start_lock:
             if self.driver is not None:
                 return self.driver

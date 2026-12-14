@@ -114,7 +114,7 @@ and unchanged discovery, judgment and notification semantics.
 | `toolkit_management_available` | requester-relative true only for a Workspace Owner or explicit AgentAdmin of this active Agent; grants the enhanced saved-Agent Toolkit management flow but does not disclose any Toolkit state itself |
 | `terminal_enabled` | Agent-owned default-true browser Terminal policy. It is independently editable from Runtime capability and never gates Worker Runtime Toolkit access |
 | `browser_enabled` | Agent-owned opt-in Session Browser setting, default false for existing and new Agents. Runtime settings can enable tools and live-panel access independently of Terminal and other Runtime features. Disabling preserves native profile bytes. |
-| `browser_implementation` | Agent-owned PostgreSQL enum. `patchright` is the default and the only engine in the current Runner image; the `camoufox` value remains readable and can be explicitly replaced with Patchright. See [Per-Agent Browser Engine](../flow/session-browser.md#per-agent-browser-engine). |
+| `browser_implementation` | PostgreSQL enum with the single value `patchright`. See [Per-Agent Browser Readiness](../flow/session-browser.md#per-agent-browser-readiness). |
 | `browser_configuration_intent_id` | Opaque current replacement/CAS identity. ORM and database creation paths generate a fresh 32-character identity; replacement uses exact-current intent checks. |
 | `browser_application_state` | PostgreSQL enum `applying`, `ready`, `failed`; the API derives `offline` from current Runtime/control evidence. |
 | `browser_observed_runtime_id`, `browser_observed_runner_generation` | Nullable non-owning last application evidence, not foreign keys. Only the exact current Runtime/generation can admit browser work; replacement does not delete Agent settings. |
@@ -123,10 +123,10 @@ and unchanged discovery, judgment and notification semantics.
 Browser configuration lives on the existing `agents` row keyed by Agent ID and
 inherits its Workspace ownership and deletion ordering; no new owning relationship
 or independent cleanup resource is introduced. Agent deletion removes these fields
-with the row. Runtime removal/replacement retains requested engine intent and
+with the row. Runtime removal/replacement retains browser intent and
 invalidates stale application authority through current Runtime/generation checks.
 The coordinator owns leased application and status reconciliation. Browser-only
-switching does not alter Runtime infrastructure configuration, destroy profile
+initialization does not alter Runtime infrastructure configuration, destroy profile
 bytes or stop shells. Dedicated browser intent, claim and result writes preserve
 the general Agent policy timestamp so they do not revoke unrelated live Terminal
 authority; their own exact intent/current-Runner evidence fences browser access.

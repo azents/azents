@@ -211,7 +211,7 @@ export const agentRouter = router({
         handle: z.string().min(1),
         agentId: z.string().min(1),
         expectedIntentId: z.string().length(32),
-        implementation: z.enum(["patchright", "camoufox"]),
+        implementation: z.literal("patchright"),
         retry: z.boolean(),
       }),
     )

@@ -3923,7 +3923,7 @@ class AgentV1Api:
     ) -> AgentBrowserConfiguration:
         """Get Browser Configuration
 
-        Read requested choice and current-Runner application evidence.
+        Read current-Runner browser initialization evidence.
 
         :param agent_id: (required)
         :type agent_id: str
@@ -3995,7 +3995,7 @@ class AgentV1Api:
     ) -> ApiResponse[AgentBrowserConfiguration]:
         """Get Browser Configuration
 
-        Read requested choice and current-Runner application evidence.
+        Read current-Runner browser initialization evidence.
 
         :param agent_id: (required)
         :type agent_id: str
@@ -4067,7 +4067,7 @@ class AgentV1Api:
     ) -> RESTResponseType:
         """Get Browser Configuration
 
-        Read requested choice and current-Runner application evidence.
+        Read current-Runner browser initialization evidence.
 
         :param agent_id: (required)
         :type agent_id: str
@@ -7244,7 +7244,7 @@ class AgentV1Api:
     ) -> AgentBrowserConfiguration:
         """Replace Browser Configuration
 
-        Save confirmed selection and immediately start browser-only application.
+        Retry failed browser initialization for the exact current intent.
 
         :param agent_id: (required)
         :type agent_id: str
@@ -7320,7 +7320,7 @@ class AgentV1Api:
     ) -> ApiResponse[AgentBrowserConfiguration]:
         """Replace Browser Configuration
 
-        Save confirmed selection and immediately start browser-only application.
+        Retry failed browser initialization for the exact current intent.
 
         :param agent_id: (required)
         :type agent_id: str
@@ -7396,7 +7396,7 @@ class AgentV1Api:
     ) -> RESTResponseType:
         """Replace Browser Configuration
 
-        Save confirmed selection and immediately start browser-only application.
+        Retry failed browser initialization for the exact current intent.
 
         :param agent_id: (required)
         :type agent_id: str
