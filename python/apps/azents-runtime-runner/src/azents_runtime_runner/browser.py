@@ -36,13 +36,7 @@ from patchright.async_api import (
     TimeoutError as PlaywrightTimeoutError,
 )
 from patchright.async_api import async_playwright
-from playwright.async_api import async_playwright as firefox_playwright
 
-from azents_runtime_runner.browser_camoufox import (
-    CamoufoxInstallationError,
-    open_camoufox_context,
-    probe_camoufox,
-)
 from azents_runtime_runner.browser_display import BrowserDisplay, BrowserDisplayError
 from azents_runtime_runner.browser_input import BrowserInputError, BrowserInputKey
 from azents_runtime_runner.browser_mobile import (
@@ -59,7 +53,6 @@ from azents_runtime_runner.browser_sdk import (
     Dialog,
     Download,
     ElementHandle,
-    FirefoxDriver,
     Frame,
     Page,
 )
@@ -308,47 +301,39 @@ class RunnerBrowserManager:
         return resolved
 
     async def _initialize(self) -> BrowserDriver:
+        if self.implementation is not BrowserImplementation.PATCHRIGHT:
+            raise BrowserFailure(
+                "browser_unavailable",
+                "This Runtime Runner only supports Patchright.",
+            )
         async with self.start_lock:
             if self.driver is not None:
                 return self.driver
             driver: BrowserDriver | None = None
             try:
                 self.browser_environment = await self.display.start()
-                match self.implementation:
-                    case BrowserImplementation.PATCHRIGHT:
-                        chromium = await async_playwright().start()
-                        driver = chromium
-                        try:
-                            probe = await chromium.chromium.launch(
-                                channel="chromium",
-                                headless=False,
-                                chromium_sandbox=True,
-                                env=self.browser_environment,
-                            )
-                            self.sandbox = True
-                        except asyncio.CancelledError:
-                            raise
-                        except BROWSER_SDK_ERRORS as exc:
-                            if not _sandbox_unavailable(str(exc)):
-                                raise
-                            self.sandbox = False
-                            probe = await chromium.chromium.launch(
-                                channel="chromium",
-                                headless=False,
-                                chromium_sandbox=False,
-                                env=self.browser_environment,
-                            )
-                        await probe.close()
-                    case BrowserImplementation.CAMOUFOX:
-                        firefox = await firefox_playwright().start()
-                        driver = firefox
-                        await probe_camoufox(
-                            firefox,
-                            self.browser_environment,
-                            None if self.proxy is None else {"server": self.proxy},
-                        )
-                    case _:
-                        assert_never(self.implementation)
+                driver = await async_playwright().start()
+                try:
+                    probe = await driver.chromium.launch(
+                        channel="chromium",
+                        headless=False,
+                        chromium_sandbox=True,
+                        env=self.browser_environment,
+                    )
+                    self.sandbox = True
+                except asyncio.CancelledError:
+                    raise
+                except BROWSER_SDK_ERRORS as exc:
+                    if not _sandbox_unavailable(str(exc)):
+                        raise
+                    self.sandbox = False
+                    probe = await driver.chromium.launch(
+                        channel="chromium",
+                        headless=False,
+                        chromium_sandbox=False,
+                        env=self.browser_environment,
+                    )
+                await probe.close()
                 self.driver = driver
                 return driver
             except asyncio.CancelledError:
@@ -357,7 +342,7 @@ class RunnerBrowserManager:
                 raise BrowserFailure(
                     "browser_unavailable", "Product browser display could not start"
                 ) from None
-            except (*BROWSER_SDK_ERRORS, CamoufoxInstallationError):
+            except BROWSER_SDK_ERRORS:
                 raise BrowserFailure(
                     "browser_unavailable", "Product browser startup failed"
                 ) from None
@@ -379,10 +364,6 @@ class RunnerBrowserManager:
             driver = await self._initialize()
             token = hashlib.sha256(authority.session_id.encode()).hexdigest()
             path = self.workspace_root / ".azents" / "browser-state" / token
-            if self.implementation is BrowserImplementation.CAMOUFOX:
-                path = (
-                    self.workspace_root / ".azents" / "browser-state-camoufox" / token
-                )
             if path.resolve() != path or path.is_symlink():
                 raise BrowserFailure(
                     "browser_invalid_authority", "Native browser state path is invalid"
@@ -391,9 +372,8 @@ class RunnerBrowserManager:
             # The fenced Runner owns this profile and has no live Session context.
             # Container removal can leave Chromium's former host/PID/socket links;
             # unlink only these process markers, retaining all native site state.
-            if self.implementation is BrowserImplementation.PATCHRIGHT:
-                for marker in ("SingletonLock", "SingletonSocket", "SingletonCookie"):
-                    (path / marker).unlink(missing_ok=True)
+            for marker in ("SingletonLock", "SingletonSocket", "SingletonCookie"):
+                (path / marker).unlink(missing_ok=True)
             context: BrowserContext | None = None
 
             async def close_failed_context(failure: BaseException) -> None:
@@ -408,54 +388,38 @@ class RunnerBrowserManager:
             try:
                 # Share the pinned SDK's 180-second launch budget with initialization.
                 async with asyncio.timeout(_CONTEXT_STARTUP_SECONDS):
-                    if isinstance(driver, FirefoxDriver):
-                        context = await open_camoufox_context(
-                            driver,
-                            profile=path,
-                            environment=self.browser_environment,
-                            proxy=None
-                            if self.proxy is None
-                            else {"server": self.proxy},
+                    context = await driver.chromium.launch_persistent_context(
+                        path,
+                        channel="chromium",
+                        headless=False,
+                        env=self.browser_environment,
+                        chromium_sandbox=self.sandbox is True,
+                        proxy=None
+                        if self.proxy is None
+                        else {"server": self.proxy, "bypass": "<-loopback>"},
+                        viewport={"width": MOBILE_WIDTH, "height": MOBILE_HEIGHT},
+                        screen={"width": MOBILE_WIDTH, "height": MOBILE_HEIGHT},
+                        user_agent=CHROMIUM_MOBILE_USER_AGENT,
+                        is_mobile=True,
+                        has_touch=True,
+                        device_scale_factor=MOBILE_DEVICE_SCALE,
+                        accept_downloads=True,
+                    )
+                    browser = context.browser
+                    if browser is None:
+                        raise BrowserFailure(
+                            "browser_unavailable",
+                            "Product browser context has no native browser",
                         )
-                    else:
-                        context = await driver.chromium.launch_persistent_context(
-                            path,
-                            channel="chromium",
-                            headless=False,
-                            env=self.browser_environment,
-                            chromium_sandbox=self.sandbox is True,
-                            proxy=None
-                            if self.proxy is None
-                            else {"server": self.proxy, "bypass": "<-loopback>"},
-                            viewport={"width": MOBILE_WIDTH, "height": MOBILE_HEIGHT},
-                            screen={"width": MOBILE_WIDTH, "height": MOBILE_HEIGHT},
-                            user_agent=CHROMIUM_MOBILE_USER_AGENT,
-                            is_mobile=True,
-                            has_touch=True,
-                            device_scale_factor=MOBILE_DEVICE_SCALE,
-                            accept_downloads=True,
-                        )
-                        browser = context.browser
-                        if browser is None:
-                            raise BrowserFailure(
-                                "browser_unavailable",
-                                "Product browser context has no native browser",
-                            )
-                        # Chromium can expose pages while EGL waits on storage pages.
-                        # Initial GPU information is not a warming capture.
-                        graphics = await browser.new_browser_cdp_session()
-                        await graphics.send("SystemInfo.getInfo")
-                        await graphics.detach()
+                    # Chromium can expose pages while EGL waits on storage pages.
+                    # Initial GPU information is not a warming capture.
+                    graphics = await browser.new_browser_cdp_session()
+                    await graphics.send("SystemInfo.getInfo")
+                    await graphics.detach()
                     # Retain one internal blank tab outside page projection/quota.
                     initial_pages = context.pages
                     if initial_pages:
-                        if (
-                            self.implementation is BrowserImplementation.CAMOUFOX
-                            and initial_pages[0].url == "about:blank"
-                        ):
-                            await initial_pages[0].wait_for_load_state("load")
-                        else:
-                            await initial_pages[0].goto("about:blank")
+                        await initial_pages[0].goto("about:blank")
                     else:
                         await context.new_page()
                     for initial in initial_pages[1:]:

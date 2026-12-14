@@ -187,17 +187,13 @@ onkeydown="if(event.key==='Enter') document.body.dataset.answer=prompt('Key ques
     await runner.cleanup()
 
 
-@pytest.fixture(params=[BrowserImplementation.PATCHRIGHT])
-async def manager(
-    tmp_path: Path, request: pytest.FixtureRequest
-) -> AsyncIterator[RunnerBrowserManager]:
-    implementation = request.param
-    assert isinstance(implementation, BrowserImplementation)
+@pytest.fixture
+async def manager(tmp_path: Path) -> AsyncIterator[RunnerBrowserManager]:
     value = RunnerBrowserManager(
         workspace_root=tmp_path,
         proxy=None,
         input_key=BrowserInputKey(),
-        implementation=implementation,
+        implementation=BrowserImplementation.PATCHRIGHT,
     )
     value.bind_runtime("runtime", lambda: 7)
     yield value
@@ -385,7 +381,6 @@ async def stop(task: asyncio.Task[None], transport: Transport) -> None:
         await task
 
 
-@pytest.mark.parametrize("manager", tuple(BrowserImplementation), indirect=True)
 async def test_latest_frame_shared_and_ack_metadata_not_latest_capture(
     manager: RunnerBrowserManager, tmp_path: Path, site: str
 ) -> None:
@@ -427,7 +422,6 @@ async def test_latest_frame_shared_and_ack_metadata_not_latest_capture(
     assert authority.task_id in manager.tasks
 
 
-@pytest.mark.parametrize("manager", tuple(BrowserImplementation), indirect=True)
 async def test_unfocused_iframe_navigation_preserves_main_view_and_text_input(
     manager: RunnerBrowserManager, tmp_path: Path, site: str
 ) -> None:
@@ -469,7 +463,6 @@ async def test_unfocused_iframe_navigation_preserves_main_view_and_text_input(
         await stop(running, transport)
 
 
-@pytest.mark.parametrize("manager", tuple(BrowserImplementation), indirect=True)
 async def test_native_korean_text_tail_replacement(
     manager: RunnerBrowserManager, tmp_path: Path, site: str
 ) -> None:
@@ -535,7 +528,6 @@ async def test_native_korean_text_tail_replacement(
         await stop(running, transport)
 
 
-@pytest.mark.parametrize("manager", tuple(BrowserImplementation), indirect=True)
 async def test_keys_composition_conflict_sequence_and_disconnect_cleanup(
     manager: RunnerBrowserManager, tmp_path: Path, site: str
 ) -> None:
@@ -603,18 +595,7 @@ async def test_keys_composition_conflict_sequence_and_disconnect_cleanup(
     assert await page.locator("body").get_attribute("data-up") == "yes"
 
 
-# Camoufox pins the product's fixed CSS viewport for Juggler. The product has no
-# resize action; preserve Chromium SDK resize fault injection and prove the
-# reachable navigation/source transition on both native implementations.
-@pytest.mark.parametrize(
-    ("manager", "change"),
-    [
-        (BrowserImplementation.PATCHRIGHT, "navigation"),
-        (BrowserImplementation.PATCHRIGHT, "viewport"),
-        (BrowserImplementation.CAMOUFOX, "navigation"),
-    ],
-    indirect=["manager"],
-)
+@pytest.mark.parametrize("change", ["navigation", "viewport"])
 async def test_inflight_image_retires_when_display_scope_changes(
     manager: RunnerBrowserManager, tmp_path: Path, site: str, change: str
 ) -> None:
@@ -655,7 +636,6 @@ async def test_inflight_image_retires_when_display_scope_changes(
         await stop(running, transport)
 
 
-@pytest.mark.parametrize("manager", tuple(BrowserImplementation), indirect=True)
 async def test_viewer_address_history_and_reload_use_native_page(
     manager: RunnerBrowserManager, tmp_path: Path, site: str
 ) -> None:
@@ -730,7 +710,6 @@ async def test_viewer_navigation_denies_readonly_and_other_active_actor(
         await stop(tasks[1], active)
 
 
-@pytest.mark.parametrize("manager", tuple(BrowserImplementation), indirect=True)
 async def test_reload_is_owned_by_requesting_attachment_not_reported_as_conflict(
     manager: RunnerBrowserManager,
     tmp_path: Path,
@@ -785,7 +764,6 @@ async def test_reload_is_owned_by_requesting_attachment_not_reported_as_conflict
         await stop(running[1], other)
 
 
-@pytest.mark.parametrize("manager", tuple(BrowserImplementation), indirect=True)
 async def test_navigation_readonly_and_generation_fences(
     manager: RunnerBrowserManager, tmp_path: Path, site: str
 ) -> None:
@@ -824,7 +802,6 @@ async def test_navigation_readonly_and_generation_fences(
     assert "session-b" not in manager.contexts
 
 
-@pytest.mark.parametrize("manager", tuple(BrowserImplementation), indirect=True)
 async def test_dialog_continuation_and_budget_failure(
     manager: RunnerBrowserManager, tmp_path: Path, site: str
 ) -> None:
@@ -888,7 +865,6 @@ async def test_dialog_continuation_and_budget_failure(
     assert authority.task_id in manager.tasks
 
 
-@pytest.mark.parametrize("manager", tuple(BrowserImplementation), indirect=True)
 async def test_editable_geometry_is_stable_content_free_and_document_local(
     manager: RunnerBrowserManager, tmp_path: Path, site: str
 ) -> None:
@@ -935,7 +911,6 @@ async def test_editable_geometry_is_stable_content_free_and_document_local(
 
 
 @pytest.mark.parametrize("destination", ["password", "textarea", "shadow", "iframe"])
-@pytest.mark.parametrize("manager", tuple(BrowserImplementation), indirect=True)
 async def test_native_plaintext_paste_uses_current_focused_editable(
     manager: RunnerBrowserManager, tmp_path: Path, site: str, destination: str
 ) -> None:
@@ -1001,7 +976,6 @@ async def test_native_plaintext_paste_uses_current_focused_editable(
         await stop(running, transport)
 
 
-@pytest.mark.parametrize("manager", tuple(BrowserImplementation), indirect=True)
 async def test_rotated_shadow_host_cannot_project_child_frame_input(
     manager: RunnerBrowserManager, tmp_path: Path, site: str
 ) -> None:
@@ -1028,7 +1002,6 @@ async def test_rotated_shadow_host_cannot_project_child_frame_input(
         await regions.close()
 
 
-@pytest.mark.parametrize("manager", tuple(BrowserImplementation), indirect=True)
 async def test_paste_does_not_bypass_readonly_or_navigation(
     manager: RunnerBrowserManager, tmp_path: Path, site: str
 ) -> None:
@@ -1062,7 +1035,6 @@ async def test_paste_does_not_bypass_readonly_or_navigation(
         await stop(second, readonly)
 
 
-@pytest.mark.parametrize("manager", tuple(BrowserImplementation), indirect=True)
 @pytest.mark.parametrize("intent", ["plain", "control", "meta", "shift", "middle"])
 async def test_popup_selection_belongs_only_to_plain_click_initiator(
     manager: RunnerBrowserManager, tmp_path: Path, site: str, intent: str
@@ -1165,7 +1137,6 @@ async def slow_popup_site() -> AsyncIterator[_SlowPopupSite]:
 
 
 @pytest.mark.parametrize("rel", ["", "noopener"])
-@pytest.mark.parametrize("manager", tuple(BrowserImplementation), indirect=True)
 @pytest.mark.parametrize("intent", ["plain", "control", "middle"])
 async def test_slow_popup_follows_current_viewer_interest_after_release(
     manager: RunnerBrowserManager,
@@ -1256,7 +1227,6 @@ async def test_slow_popup_follows_current_viewer_interest_after_release(
         await stop(running, transport)
 
 
-@pytest.mark.parametrize("manager", tuple(BrowserImplementation), indirect=True)
 async def test_native_page_close_releases_source_and_popup_interest(
     manager: RunnerBrowserManager, tmp_path: Path, site: str
 ) -> None:
@@ -1277,7 +1247,6 @@ async def test_native_page_close_releases_source_and_popup_interest(
     assert not viewer.sources and budget.bytes == 0
 
 
-@pytest.mark.parametrize("manager", tuple(BrowserImplementation), indirect=True)
 async def test_current_page_script_popup_follows_without_click_proof(
     manager: RunnerBrowserManager, tmp_path: Path, site: str
 ) -> None:
@@ -1313,7 +1282,6 @@ async def test_current_page_script_popup_follows_without_click_proof(
         await stop(running, transport)
 
 
-@pytest.mark.parametrize("manager", tuple(BrowserImplementation), indirect=True)
 async def test_agent_popup_does_not_hijack_viewer_and_human_input_resumes_follow(
     manager: RunnerBrowserManager, tmp_path: Path, site: str
 ) -> None:
@@ -1375,7 +1343,6 @@ async def test_agent_popup_does_not_hijack_viewer_and_human_input_resumes_follow
         await stop(running, transport)
 
 
-@pytest.mark.parametrize("manager", tuple(BrowserImplementation), indirect=True)
 @pytest.mark.parametrize("allow_input", [True, False])
 async def test_readonly_and_cancelled_viewers_do_not_follow_script_popups(
     manager: RunnerBrowserManager, tmp_path: Path, site: str, allow_input: bool
