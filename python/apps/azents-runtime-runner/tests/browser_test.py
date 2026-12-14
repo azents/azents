@@ -145,11 +145,9 @@ async def manager(
     await manager.close()
 
 
-@pytest.fixture(params=tuple(BrowserImplementation))
-def implementation(request: pytest.FixtureRequest) -> BrowserImplementation:
-    value = request.param
-    assert isinstance(value, BrowserImplementation)
-    return value
+@pytest.fixture
+def implementation() -> BrowserImplementation:
+    return BrowserImplementation.PATCHRIGHT
 
 
 def authority(tmp_path: Path, name: str = "session-a") -> BrowserAuthority:

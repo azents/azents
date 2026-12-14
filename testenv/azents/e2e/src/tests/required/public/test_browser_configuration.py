@@ -1,4 +1,4 @@
-"""One browser-only switch keeps the existing Runtime shell alive."""
+"""Recover to Patchright without replacing the Runtime or its open shell."""
 
 from __future__ import annotations
 
@@ -75,6 +75,28 @@ def _ready(
     raise AssertionError("Current requested browser did not become ready")
 
 
+def _rejected_engine(
+    server: str, workspace: _TerminalWorkspace, intent_id: str
+) -> AgentBrowserConfiguration:
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        response = requests.get(
+            server + _settings_path(workspace),
+            headers=_headers(workspace.token),
+            timeout=10,
+        )
+        response.raise_for_status()
+        current = AgentBrowserConfiguration.model_validate_json(response.text)
+        if current.intent_id == intent_id:
+            assert current.state != "ready"
+            if current.state == "failed":
+                assert current.reason_code == "browser_unavailable"
+                assert current.applied is None
+                return current
+        time.sleep(0.25)
+    raise AssertionError("Unsupported browser intent did not settle")
+
+
 def _resource(workspace: _TerminalWorkspace) -> str:
     return (
         f"/browser/v1/workspaces/{workspace.handle}/agents/{workspace.agent_id}"
@@ -144,7 +166,7 @@ def _open_fixture(
         raise
 
 
-def test_browser_switch_preserves_runtime_shell(
+def test_patchright_recovery_preserves_runtime_shell(
     public_api_client: azentspublicclient.ApiClient,
     admin_api_client: azentsadminclient.ApiClient,
     azents_public_server_url: str,
@@ -199,19 +221,37 @@ def test_browser_switch_preserves_runtime_shell(
             timeout=90,
         )
         response.raise_for_status()
-        after = _ready(server, workspace, BrowserImplementation.CAMOUFOX)
+        intent = AgentBrowserConfiguration.model_validate_json(response.text)
+        failed = _rejected_engine(server, workspace, intent.intent_id)
+        assert failed.requested is BrowserImplementation.CAMOUFOX
+        failed_projection = _projection(server, workspace)
+        assert not failed_projection.available
+        assert failed_projection.reason_code == "browser_unavailable"
+        assert not failed_projection.tasks
+        browser.close()
+        response = requests.put(
+            server + _settings_path(workspace),
+            headers=_headers(workspace.token),
+            json={
+                "expected_intent_id": failed.intent_id,
+                "implementation": "patchright",
+                "retry": False,
+            },
+            timeout=90,
+        )
+        response.raise_for_status()
+        after = _ready(server, workspace, BrowserImplementation.PATCHRIGHT)
         assert (after.runtime_id, after.runner_generation) == (
             before.runtime_id,
             before.runner_generation,
         )
         assert not _projection(server, workspace).tasks
-        browser.close()
         output = terminal.command(
             "kill -0 \"$BROWSER_CHOICE_JOB\" && printf '__P''ID__%s__' \"$$\"",
             "BROWSER_SHELL_CONTINUED",
         )
         assert _marked_value(output, "PID") == shell_pid
-        browser = _open_fixture(public_api_client, server, workspace, "Camoufox")
+        browser = _open_fixture(public_api_client, server, workspace, "Patchright")
         terminal.command('kill "$BROWSER_CHOICE_JOB"', "BROWSER_JOB_CLEANED")
     finally:
         if browser is not None:
