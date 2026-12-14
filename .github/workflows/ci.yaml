@@ -210,14 +210,6 @@ jobs:
         if: matrix.project == 'python/apps/azents-runtime-runner'
         working-directory: python/apps/azents-runtime-runner
         run: uv run patchright install --with-deps chromium
-      - name: Install Runner Firefox system dependencies
-        if: matrix.project == 'python/apps/azents-runtime-runner'
-        working-directory: python/apps/azents-runtime-runner
-        run: uv run playwright install-deps firefox
-      - name: Install Runner pinned Camoufox and model
-        if: matrix.project == 'python/apps/azents-runtime-runner'
-        working-directory: python/apps/azents-runtime-runner
-        run: uv run python -m azents_runtime_runner.browser_install
       - name: Ruff check
         run: |
           cd "${{ matrix.project }}"
@@ -1125,6 +1117,10 @@ jobs:
                 < python/apps/azents-llm-proxy/scripts/smoke_image.py
               ;;
             azents-runtime-runner)
+              docker run --rm --network none \
+                --entrypoint /workspace/python/apps/azents-runtime-runner/.venv/bin/python \
+                "${{ matrix.image }}" -c \
+                'import importlib.util; assert importlib.util.find_spec("orjson") is None'
               docker run --rm --entrypoint sh "${{ matrix.image }}" -ec \
                 'test "$(id -u)" = 1000 &&
                  node --version | grep -E "^v26\." &&

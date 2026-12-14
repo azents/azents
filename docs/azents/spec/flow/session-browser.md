@@ -34,10 +34,11 @@ Runtime capability guards enforce process/workspace availability, and image obse
 
 ## Per-Agent Browser Engine
 
-Agent Runtime settings offer Patchright (default) and Camoufox (experimental,
-explicit opt-in). Both engines ship in the Runtime image. The choice applies to
-every Session of the Agent and does not change `browser_enabled`, Runtime identity,
-Runner generation, infrastructure configuration authority, or Runtime capability.
+Current Runtime images ship Patchright (Chromium) as their only browser engine.
+The Agent engine intent applies to every Session and remains separate from
+`browser_enabled`, Runtime identity, Runner generation, and infrastructure
+configuration authority. The settings and API retain the `camoufox` choice for
+Agents on older Runtime images and for explicit recovery of a saved choice.
 
 GET and PUT `/agent/v1/workspaces/{handle}/agents/{agent_id}/browser-configuration`
 return the opaque current intent, requested/applied engine, current Runtime and
@@ -65,10 +66,12 @@ The Runner serializes transitions, revokes live viewer sources and transient
 inputs, retires task/page/frame identities and pending browser work, closes old
 contexts/display/driver resources, and starts only the requested engine. Shells,
 PTYs, unrelated jobs and Runtime files continue unchanged. New native startup
-failure is visible and does not fall back to Patchright. Existing browser profile
-bytes remain; each engine has a separate per-Session profile and no cross-engine
-profile migration. Switching back can reuse that engine's cookies, never its old
-live tab identities.
+failure is visible. A `camoufox` intent on a current Runner reports
+`browser_unavailable` without application, starting Patchright, or rewriting the
+saved engine choice. An Agent administrator can explicitly select Patchright to
+recover the Browser. Existing Patchright profiles can be reused; Camoufox profile
+bytes stay untouched, and neither profiles nor login state are copied across
+engines. Retired tab identities are not reused.
 
 ## Public Session Projection and Tabs
 
@@ -109,15 +112,9 @@ browser's native User-Agent, client hints, language and GPU identity rather than
 injecting fingerprint overrides. Product DOM observation and private field
 geometry/editing scripts remain separate browser functionality.
 
-Experimental Camoufox contexts use the pinned Camoufox SDK and official
-Firefox-based distribution through the native Playwright boundary, including the
-SDK's packaged fingerprint-generation model. Both availability and Session launches
-explicitly enable the SDK's canvas-readback protection, suppressing automatic host-GPU
-probing outside the Runner-owned proxy route. Explicit viewport/window geometry
-matches the viewer coordinate plane. This backend does not run the Chromium GPU
-startup query. Both backends use native opener-scoped popup events. The product
-does not add page-world interception, infer popup ownership from URLs or promise
-successful access to a particular site.
+The browser uses native opener-scoped popup events. The product does not add
+page-world interception, infer popup ownership from URLs or promise successful
+access to a particular site.
 
 On Linux without a supplied DISPLAY, the browser manager starts one owned Xvfb,
 waits for its bounded displayfd readiness record and passes that display only to
@@ -205,7 +202,7 @@ Pointer coordinates are transformed against the displayed image and its acknowle
 
 Focused viewing provides a Show keyboard action independently of native editable membership. In the explicit trusted click/touch gesture it synchronously focuses the local generic receiver with textual input mode; it does not click, refind or move remote focus. Subsequent text follows the existing source-fenced direct-input stream to the remote page's current focus. A separate stable generic receiver reference avoids activating a previously selected field overlay by mistake. Local blur, target/document/attachment change, hidden page, access loss, disconnect and unmount reset its mode and contents; streaming frame-sequence changes alone do not. Existing input authority, active-dialog and stale-image checks govern activation. The action does not grant unrecognized targets private Edit/Paste eligibility, read values or retain a preference. Native software keyboard availability remains browser/OS controlled.
 
-Patchright and Camoufox share the same popup-follow policy through the native page's `popup` event. An input-capable live attachment expresses interest in its observed page; subsequent ordinary foreground human input renews that interest. Popups from that exact opener nominate the interested attachment for selection, including script-opened tabs and slow initial responses arriving after mouseup. This is a viewing preference, not proof that a click caused the popup. No Chromium target-creation session, URL matching, elapsed-time heuristic or page-world interception is used for selection. Explicit Agent `expect=popup` still associates its popup with its trigger independently.
+The viewer follows popups through the native page's `popup` event. An input-capable live attachment expresses interest in its observed page; subsequent ordinary foreground human input renews that interest. Popups from that exact opener nominate the interested attachment for selection, including script-opened tabs and slow initial responses arriving after mouseup. This is a viewing preference, not proof that a click caused the popup. No Chromium target-creation session, URL matching, elapsed-time heuristic or page-world interception is used for selection. Explicit Agent `expect=popup` still associates its popup with its trigger independently.
 
 Modified/middle-button background intent suppresses follow until ordinary foreground input resumes. Agent effects retire that page's human interest and existing hint, so their immediate or later scripted popups cannot reuse it until human input resumes. Another source page has independent interest and cannot publish a hint for this attachment. Input cancellation/disconnect and document changes retire interest; a new attachment never receives a previous attachment's hint. Human toolbar navigation renews interest after its own cleanup.
 
@@ -367,9 +364,9 @@ access loss/expiry and native target closure retain their denial boundaries.
 Agent tool errors describe connection unavailability or changed authority, not
 physical Runtime recreation inferred solely from generation changes.
 
-Each concrete Session and selected engine has a separate native persistent BrowserContext/profile under the current Runner Workspace. Tasks within that Session/engine reuse its site state. Existing Patchright profiles retain their location; Camoufox uses a distinct engine-specific location. Session working-folder association cannot change during a live manager's identity. Task-owned pages/popups and frames remain in a live registry with exact resource incarnations, not a durable help/task ownership table.
+Each concrete Session has a native persistent Patchright BrowserContext/profile under the current Runner Workspace. Tasks within that Session reuse its site state. Existing Patchright profiles retain their location. Session working-folder association cannot change during a live manager's identity. Task-owned pages/popups and frames remain in a live registry with exact resource incarnations, not a durable help/task ownership table.
 
-Both engines launch a fixed 400×560 CSS-pixel portrait content plane with a mobile user agent, matching screen dimensions, touch capability and device scale factor 2. Patchright uses Chromium's native mobile emulation. Camoufox uses its native navigator/screen/window configuration and Firefox touch, meta-viewport and coarse-pointer preferences; it remains the selected desktop Firefox engine, not an Android browser binary. Camoufox's outer window is 400×660, leaving room for native chrome, and generated window dimensions cannot clip the input plane. Existing persistent profile bytes are retained. Local aspect fit, focus, container resize and viewer zoom never change this remote geometry. These settings do not promise compatibility with site security challenges. On mobile Chromium pages without a responsive viewport declaration, the SDK layout viewport may be wider than the captured content plane. Viewer pointer/wheel coordinates are converted through the native visual viewport scale and offsets before SDK dispatch; native editable rectangles are inversely projected into captured-frame pixels after frame-to-main-page projection. Structured Agent element actions retain their native SDK coordinates.
+Patchright uses Chromium's native mobile emulation for a fixed 400×560 CSS-pixel portrait content plane with a mobile user agent, matching screen dimensions, touch capability and device scale factor 2. Local aspect fit, focus, container resize and viewer zoom never change this remote geometry. These settings do not promise compatibility with site security challenges. On mobile Chromium pages without a responsive viewport declaration, the SDK layout viewport may be wider than the captured content plane. Viewer pointer/wheel coordinates are converted through the native visual viewport scale and offsets before SDK dispatch; native editable rectangles are inversely projected into captured-frame pixels after frame-to-main-page projection. Structured Agent element actions retain their native SDK coordinates.
 
 Native profile bytes remain under existing Runtime persistence; manager/Runner shutdown closes live contexts and invalidates handles without deleting those bytes. Normal Run completion is not profile cleanup. No backup, profile export/replay, retention sweeper or restoration of old live pages exists. Task/page close affects only the intended task resources, not all contexts or other Sessions.
 
@@ -387,22 +384,18 @@ Each context retains one internal blank tab so headed Chromium remains alive
 after its final task tab closes. The blank tab is outside task/page projection
 and task quotas, has no site navigation, and closes with the context.
 
-The Runner application locks Patchright and Camoufox SDK dependencies. Image
-provisioning installs matching Chromium and a pinned Camoufox/browser/fingerprint
-model pairing, verifies the browser archive SHA-256, and supplies Xvfb and native
-dependencies for displayless Linux execution. Runtime startup checks packaged
-assets without downloading browsers, models or addons. Missing assets fail the
-selected engine explicitly. System pip/Agent-installed drivers are not product
-availability evidence. Both launchers preserve the trusted Runner proxy route,
-including loopback destinations, without a direct-network alternative.
+The Runner image installs matching Chromium for its locked Patchright SDK and
+supplies Xvfb and native dependencies for displayless Linux execution. It does
+not install the Camoufox SDK, browser, or fingerprint model. Startup uses the
+packaged assets; system pip/Agent-installed drivers are not product availability
+evidence. Patchright preserves the trusted Runner proxy route, including loopback
+destinations, without a direct-network alternative.
 
-Required Runner host tests install both matching engines, model and native
-prerequisites before pytest in CI; the product image does not supply the separate
-host test environment. Browser-native and common contract tests exercise both SDK
-boundaries; the representative product E2E covers browser-only switching,
-source retirement, a new-engine page and preservation of the existing shell and
-Runtime/Runner identity. Profile return and restart reconciliation stay in narrower
-Runner and backend tests rather than expanding the E2E flow.
+Runner host tests install matching Chromium and native prerequisites separately
+from the product image. The representative product E2E covers failed application
+of an unsupported engine choice, source retirement, and explicit Patchright
+recovery while preserving the existing shell and Runtime/Runner identity.
+Profile reuse and restart reconciliation stay in narrower Runner and backend tests.
 
 ## Supported Observation and Interaction
 

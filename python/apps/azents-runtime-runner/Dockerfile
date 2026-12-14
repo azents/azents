@@ -1,6 +1,5 @@
 FROM docker:29.8.2-cli@sha256:35cfcf893c20f2931f4909151b5407aaaeab711277de7ce8b8f521f095d54c32 AS docker-cli
 
-# Camoufox 0.5.9 uses fpgen 1.3.0, whose bundled model fails on Python 3.15.
 FROM python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604
 
 COPY --from=ghcr.io/astral-sh/uv:0.12.6@sha256:88bc6eb1ccd4b82efd0e1b530caffabddf50dc2bf612e66c14ea25b8ee8a4d3d /uv /uvx /bin/
@@ -150,17 +149,12 @@ COPY python/apps/azents-runtime-runner/pyproject.toml ./
 COPY python/apps/azents-runtime-runner/uv.lock ./
 COPY python/libs/azents-runtime-control /workspace/python/libs/azents-runtime-control
 COPY python/apps/azents-runtime-runner/src/azents_runtime_runner/__init__.py \
-     python/apps/azents-runtime-runner/src/azents_runtime_runner/browser_camoufox.py \
-     python/apps/azents-runtime-runner/src/azents_runtime_runner/browser_mobile.py \
-     python/apps/azents-runtime-runner/src/azents_runtime_runner/browser_install.py \
      ./src/azents_runtime_runner/
 
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/azents-browsers
 RUN uv sync --frozen --no-dev \
     && uv run --no-dev patchright install --with-deps chromium \
-    && uv run --no-dev playwright install-deps firefox \
-    && uv run --no-dev python -m azents_runtime_runner.browser_install \
-    && chmod -R a+rX /opt/azents-browsers .venv/share/azents-browsers
+    && chmod -R a+rX /opt/azents-browsers
 
 COPY python/apps/azents-runtime-runner/src ./src
 

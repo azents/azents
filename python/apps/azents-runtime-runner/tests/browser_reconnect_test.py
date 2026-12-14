@@ -32,9 +32,8 @@ from azents_runtime_runner.workspace import Workspace
 __all__ = ["site"]
 
 
-@pytest.mark.parametrize("implementation", list(BrowserImplementation))
 async def test_connection_retirement_preserves_native_page_and_state(
-    tmp_path: Path, site: str, implementation: BrowserImplementation
+    tmp_path: Path, site: str
 ) -> None:
     generation: int | None = 7
     key = BrowserInputKey()
@@ -51,7 +50,9 @@ async def test_connection_retirement_preserves_native_page_and_state(
         factory, lambda manager: RunnerBrowserViewer(manager, budget), key
     )
     controller.bind_runtime("runtime", lambda: generation)
-    intent = BrowserConfigurationRequest("intent", None, implementation)
+    intent = BrowserConfigurationRequest(
+        "intent", None, BrowserImplementation.PATCHRIGHT
+    )
     backend = DirectExecutionBackend()
     operations = RunnerOperations(
         client=TransportSink(),

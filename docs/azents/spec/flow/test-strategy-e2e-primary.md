@@ -426,10 +426,9 @@ Always-on required CI does not depend on external credentials.
   an enabled official Ubuntu source after rewriting, so an unsupported layout cannot
   silently continue with zero selected sources. Already-selected official sources
   remain valid and idempotent.
-  Chromium installation, Firefox system dependencies, and pinned Camoufox/model
-  installation remain ordered, mandatory steps with separate timings. The component
-  job still runs the unchanged Playwright Chromium dependency installer and complete
-  selected component portfolio; no dependency, browser engine or native test is skipped.
+  Matching Patchright Chromium and its system dependencies are mandatory for
+  the Runner host tests. The component job still runs the separate Playwright
+  Chromium dependency installer and complete selected component portfolio.
 - Active CI optimization failures require diagnosis and repair rather than stopping
   at a failure report. When an experiment ends failed, rejected or inconclusive,
   durable reports retain its evidence; the unsuccessful PR is closed and its remote

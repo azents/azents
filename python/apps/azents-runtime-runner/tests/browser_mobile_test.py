@@ -1,11 +1,10 @@
-"""Native mobile launch contracts across both selected browser engines."""
+"""Native Patchright mobile launch contracts."""
 
 from base64 import b64encode
 from io import BytesIO
 from pathlib import Path
 from random import Random
 
-import pytest
 from azents_runtime_control.browser_configuration import BrowserImplementation
 from azents_runtime_control.browser_contract import BrowserAuthority, BrowserOpenCommand
 from PIL import Image
@@ -14,15 +13,14 @@ from azents_runtime_runner.browser import RunnerBrowserManager
 from azents_runtime_runner.browser_input import BrowserInputKey
 
 
-@pytest.mark.parametrize("implementation", tuple(BrowserImplementation))
 async def test_mobile_identity_geometry_touch_and_edge_input(
-    tmp_path: Path, implementation: BrowserImplementation
+    tmp_path: Path,
 ) -> None:
     manager = RunnerBrowserManager(
         workspace_root=tmp_path,
         proxy=None,
         input_key=BrowserInputKey(),
-        implementation=implementation,
+        implementation=BrowserImplementation.PATCHRIGHT,
     )
     try:
         opened = await manager.execute(
@@ -61,8 +59,7 @@ async def test_mobile_identity_geometry_touch_and_edge_input(
         pixels = await page.screenshot(type="jpeg", scale="device", quality=85)
         with Image.open(BytesIO(pixels)) as image:
             assert image.size == (800, 1120)
-        # Decode a deterministic high-entropy fixture in both native engines.
-        # Creating pixel arrays in page evaluation crosses Firefox Xray boundaries.
+        # Decode a deterministic high-entropy fixture before measuring the frame.
         noise = Image.frombytes(
             "RGB", (800, 1120), Random(12345).randbytes(800 * 1120 * 3)
         )
