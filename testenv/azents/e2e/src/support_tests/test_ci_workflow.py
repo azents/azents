@@ -69,8 +69,6 @@ def test_runner_browser_install_preserves_commands_and_uses_official_apt_mirror(
     names = (
         "Select Ubuntu archive for Runner browser dependencies",
         "Install Runner Chromium engine",
-        "Install Runner Firefox system dependencies",
-        "Install Runner pinned Camoufox and model",
     )
     blocks = [_step_block(job, name) for name in names]
     assert [job.index(f"      - name: {name}\n") for name in names] == sorted(
@@ -84,17 +82,11 @@ def test_runner_browser_install_preserves_commands_and_uses_official_apt_mirror(
         "sudo -n python3 scripts/ci/apt_mirror.py --sources-root /etc/apt "
         "--require-selected" in blocks[0]
     )
-    for block, command in zip(
-        blocks[1:],
-        (
-            "uv run patchright install --with-deps chromium",
-            "uv run playwright install-deps firefox",
-            "uv run python -m azents_runtime_runner.browser_install",
-        ),
-        strict=True,
-    ):
-        assert "working-directory: python/apps/azents-runtime-runner" in block
-        assert block.splitlines()[-1].strip() == f"run: {command}"
+    assert "working-directory: python/apps/azents-runtime-runner" in blocks[1]
+    assert (
+        blocks[1].splitlines()[-1].strip()
+        == "run: uv run patchright install --with-deps chromium"
+    )
     assert "      - name: Pytest\n" in job
 
 

@@ -1,6 +1,5 @@
-"""Packaged browser selection, native profile separation and Firefox viewer checks."""
+"""Native Patchright behavior and recovery from a retired engine selection."""
 
-import asyncio
 import socket
 from datetime import UTC, datetime
 from pathlib import Path
@@ -13,41 +12,20 @@ from azents_runtime_control.browser_contract import (
     BrowserOpenCommand,
 )
 from browser_test import authority, observe, site, target
-from browser_viewer_test import Budget, Transport, scope, stop
 
-from azents_runtime_runner import browser_camoufox
 from azents_runtime_runner.browser import BrowserFailure, RunnerBrowserManager
-from azents_runtime_runner.browser_camoufox import (
-    CamoufoxInstallationError,
-    camoufox_executable,
-)
 from azents_runtime_runner.browser_input import BrowserInputKey
-from azents_runtime_runner.browser_viewer import RunnerBrowserViewer
 
 # Imported pytest fixtures retain their original local HTTP-only implementation.
 __all__ = ["site"]
 
 
-def test_camoufox_installation_is_closed_and_platform_specific(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+async def test_legacy_selection_does_not_start_a_different_browser(
+    tmp_path: Path,
 ) -> None:
-    monkeypatch.setattr(browser_camoufox.sys, "prefix", str(tmp_path))
-    monkeypatch.setattr(browser_camoufox.sys, "platform", "linux")
-    with pytest.raises(CamoufoxInstallationError, match="unavailable"):
-        camoufox_executable()
-    binary = tmp_path / "share" / "azents-browsers" / "camoufox" / "camoufox-bin"
-    binary.parent.mkdir(parents=True)
-    binary.write_bytes(b"fixture")
-    assert camoufox_executable() == binary
-    monkeypatch.setattr(browser_camoufox.sys, "platform", "unsupported-fixture")
-    with pytest.raises(CamoufoxInstallationError, match="unsupported"):
-        camoufox_executable()
-
-
-async def test_missing_camoufox_does_not_fallback_or_leave_display(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(browser_camoufox.sys, "prefix", str(tmp_path))
+    profile = tmp_path / ".azents" / "browser-state-camoufox" / "fixture"
+    profile.parent.mkdir(parents=True)
+    profile.write_bytes(b"existing profile data")
     manager = RunnerBrowserManager(
         workspace_root=tmp_path,
         proxy=None,
@@ -55,51 +33,38 @@ async def test_missing_camoufox_does_not_fallback_or_leave_display(
         implementation=BrowserImplementation.CAMOUFOX,
     )
     try:
-        with pytest.raises(BrowserFailure, match="startup"):
+        with pytest.raises(BrowserFailure, match="only supports Patchright") as failure:
             await manager.initialize()
-        assert manager.implementation is BrowserImplementation.CAMOUFOX
+        assert failure.value.code == "browser_unavailable"
         assert manager.driver is None and not manager.contexts
         assert manager.display.process is None
+        assert profile.read_bytes() == b"existing profile data"
     finally:
         await manager.close()
 
 
-async def test_native_backends_keep_distinct_session_profiles(
+async def test_patchright_reuses_profiles_without_sharing_session_state(
     tmp_path: Path, site: str
 ) -> None:
     actor = authority(tmp_path)
     other = BrowserAuthority("other-session", str(tmp_path / "other"))
-    for index, implementation in enumerate(
-        (
-            BrowserImplementation.PATCHRIGHT,
-            BrowserImplementation.CAMOUFOX,
-            BrowserImplementation.PATCHRIGHT,
-            BrowserImplementation.CAMOUFOX,
-        )
-    ):
+    for restarting in (False, True):
         manager = RunnerBrowserManager(
             workspace_root=tmp_path,
             proxy=None,
             input_key=BrowserInputKey(),
-            implementation=implementation,
+            implementation=BrowserImplementation.PATCHRIGHT,
         )
         try:
             opened = await manager.execute(BrowserOpenCommand(actor, None, site, None))
             own = manager.contexts[actor.session_id]
             cookies = await own.cookies(site)
             names = {cookie["name"] for cookie in cookies}
-            if index >= 2:
-                assert implementation.value in names
-            opposite = (
-                "camoufox"
-                if implementation is BrowserImplementation.PATCHRIGHT
-                else "patchright"
-            )
-            assert opposite not in names
+            assert ("patchright" in names) is restarting
             await own.add_cookies(
                 [
                     {
-                        "name": implementation.value,
+                        "name": "patchright",
                         "value": "sentinel",
                         "url": site,
                         "expires": datetime.now(UTC).timestamp() + 3600,
@@ -117,40 +82,8 @@ async def test_native_backends_keep_distinct_session_profiles(
             await manager.close()
 
 
-async def test_camoufox_viewer_streams_current_frame_and_editables(
-    tmp_path: Path, site: str
-) -> None:
-    manager = RunnerBrowserManager(
-        workspace_root=tmp_path,
-        proxy=None,
-        input_key=BrowserInputKey(),
-        implementation=BrowserImplementation.CAMOUFOX,
-    )
-    manager.bind_runtime("runtime", lambda: 7)
-    budget = Budget()
-    viewer = RunnerBrowserViewer(manager, budget)
-    transport = Transport()
-    running = None
-    try:
-        actor = await scope(manager, tmp_path, site)
-        running = asyncio.create_task(
-            viewer.run(actor, transport.receive, transport.send)
-        )
-        frame = await transport.frame()
-        assert frame.source.width > 0 and frame.source.height > 0
-        assert frame.editables
-        assert viewer.sources[actor.page_id].page.popup_selection is None
-    finally:
-        if running is not None:
-            await stop(running, transport)
-        await viewer.close()
-        await manager.close()
-    assert budget.bytes == 0
-
-
-@pytest.mark.parametrize("implementation", tuple(BrowserImplementation))
 async def test_configured_proxy_is_authoritative_even_for_loopback(
-    tmp_path: Path, implementation: BrowserImplementation
+    tmp_path: Path,
 ) -> None:
     seen: list[str] = []
 
@@ -170,7 +103,7 @@ async def test_configured_proxy_is_authoritative_even_for_loopback(
         workspace_root=tmp_path,
         proxy=f"http://127.0.0.1:{proxy.addresses[0][1]}",
         input_key=BrowserInputKey(),
-        implementation=implementation,
+        implementation=BrowserImplementation.PATCHRIGHT,
     )
     try:
         # This owned port is bound but not listening; a direct browser request

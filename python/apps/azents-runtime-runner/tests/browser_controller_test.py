@@ -35,7 +35,7 @@ def request(
     return BrowserConfigurationRequest(intent, expected, implementation)
 
 
-async def test_switch_retires_only_browser_and_preserves_native_profiles(
+async def test_failed_engine_intent_retires_only_browser_and_allows_recovery(
     tmp_path: Path, site: str
 ) -> None:
     budget = Budget()
@@ -95,15 +95,16 @@ async def test_switch_retires_only_browser_and_preserves_native_profiles(
             controller.run(viewer_scope, transport.receive, transport.send)
         )
         await transport.frame()
-        assert (
-            await controller.configure(
-                request("second", "first", BrowserImplementation.CAMOUFOX)
-            )
-        ).state == "ready"
+        failed = await controller.configure(
+            request("second", "first", BrowserImplementation.CAMOUFOX)
+        )
+        assert failed.state == "failed"
+        assert failed.reason_code == "browser_unavailable"
         with pytest.raises(asyncio.CancelledError):
             await attachment
-        with pytest.raises(BrowserFailure, match="unavailable"):
+        with pytest.raises(BrowserFailure) as unavailable:
             controller.validate(viewer_scope)
+        assert unavailable.value.code == "browser_unavailable"
         assert budget.bytes == 0
         assert operations._processes[process.process_id] is process
         assert process.process.returncode is None
@@ -130,11 +131,15 @@ async def test_switch_retires_only_browser_and_preserves_native_profiles(
             await controller.configure(
                 request("late", "first", BrowserImplementation.PATCHRIGHT)
             )
+        recovered = await controller.configure(
+            request("third", "second", BrowserImplementation.PATCHRIGHT)
+        )
+        assert recovered.state == "ready"
         current = controller.manager
         assert current is not None and current is not old
         current.validate_operation("runtime", generation)
         await controller.execute(
-            "second", BrowserOpenCommand(authority(tmp_path), None, site, None)
+            "third", BrowserOpenCommand(authority(tmp_path), None, site, None)
         )
         assert generation == 7
     finally:
