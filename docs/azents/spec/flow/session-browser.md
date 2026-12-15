@@ -32,46 +32,40 @@ against arbitrary Runtime shell access.
 
 Runtime capability guards enforce process/workspace availability, and image observation additionally requires current transfer authority. Projection without current execution authority omits these tools. Each call revalidates access and resolves its actual Session working folder independently of any scheduling/root alias.
 
-## Per-Agent Browser Engine
+## Per-Agent Browser Readiness
 
-Current Runtime images ship Patchright (Chromium) as their only browser engine.
-The Agent engine intent applies to every Session and remains separate from
-`browser_enabled`, Runtime identity, Runner generation, and infrastructure
-configuration authority. The settings and API retain the `camoufox` choice for
-Agents on older Runtime images and for explicit recovery of a saved choice.
+The Session Browser runs Patchright (Chromium). Browser initialization intent
+applies to every Session of an Agent and remains separate from `browser_enabled`,
+Runtime identity, Runner generation, and infrastructure configuration authority.
 
 GET and PUT `/agent/v1/workspaces/{handle}/agents/{agent_id}/browser-configuration`
 return the opaque current intent, requested/applied engine, current Runtime and
 Runner generation, and `offline`, `applying`, `ready` or `failed` state with a
-bounded reason. PUT accepts a closed replacement with `expected_intent_id`,
-`implementation` and explicit `retry`. Existing Agent access checks protect reads;
-Agent administrators manage the choice. Stale-intent replacement is rejected.
-The UI confirms browser retirement before saving, distinguishes requested from
-applied state, and exposes explicit retry without promising site compatibility.
-When Session Browser is disabled, the engine selector is disabled and selection,
-confirmation and retry handlers cannot save a change. Application status and
-previous switch errors are hidden until Browser is enabled again. The saved
-engine choice and the Session Browser enabling control remain unchanged.
+bounded reason. The engine fields describe Patchright. PUT accepts
+`expected_intent_id`, `implementation: "patchright"` and explicit `retry`.
+Existing Agent access checks protect reads; Agent administrators may retry a
+failed initialization. Requests with a stale intent are rejected. The UI shows
+pending or failed startup and offers retry when Session Browser is enabled.
 
-Saving first persists Agent-owned intent, then immediately attempts browser-only
-application. A durable leased reconciliation task and current Runner state reports
-resume pending work after offline periods or control loss. Application queries
-current Runner status before deciding whether configuration is still needed;
-a lost response does not replay website actions or restart an already-applied
+Retrying a failed initialization persists a fresh intent, then attempts
+browser-only application. A durable leased reconciliation task and current
+Runner state reports resume pending work after offline periods or control loss.
+Application queries current Runner status before deciding whether configuration
+is still needed. A previous browser observation can identify the predecessor for
+the next configure request, but does not prove Patchright is ready.
+A lost response does not replay website actions or restart an already-applied
 browser. Claims and admission are fenced by exact intent and current Runtime,
 infrastructure configuration and Runner evidence, not a new browser version
 counter. Browser operations cannot start until the exact intent is ready.
 
 The Runner serializes transitions, revokes live viewer sources and transient
 inputs, retires task/page/frame identities and pending browser work, closes old
-contexts/display/driver resources, and starts only the requested engine. Shells,
-PTYs, unrelated jobs and Runtime files continue unchanged. New native startup
-failure is visible. A `camoufox` intent on a current Runner reports
-`browser_unavailable` without application, starting Patchright, or rewriting the
-saved engine choice. An Agent administrator can explicitly select Patchright to
-recover the Browser. Existing Patchright profiles can be reused; Camoufox profile
-bytes stay untouched, and neither profiles nor login state are copied across
-engines. Retired tab identities are not reused.
+contexts/display/driver resources, and starts Patchright. Shells, PTYs,
+unrelated jobs and Runtime files continue unchanged. Native startup failure is
+visible. Previously stored alternate-engine choices are migrated to a fresh
+Patchright intent with the prior application evidence cleared. Existing
+Patchright profiles can be reused; historical profiles and login state are not
+copied or deleted. Retired tab identities are not reused.
 
 ## Public Session Projection and Tabs
 
@@ -151,9 +145,7 @@ the image. A missing image shows one concise connection/loading status. Actual
 failures and unconfirmed action outcomes remain visible with a short next action.
 Empty pages rely on the New tab control instead of instructional copy.
 The private editor explains only that Apply commits the change, without repeating
-direct-input or single-field implementation details. Browser-engine controls retain
-the experimental option label and disruptive-switch/profile warnings, without
-duplicating an experimental/popup-selection helper paragraph.
+direct-input or single-field implementation details.
 
 Local keyboard receivers retain only their own transient typed text tail while
 focused. Ordinary input is reconciled against that tail rather than clearing the
@@ -385,17 +377,14 @@ after its final task tab closes. The blank tab is outside task/page projection
 and task quotas, has no site navigation, and closes with the context.
 
 The Runner image installs matching Chromium for its locked Patchright SDK and
-supplies Xvfb and native dependencies for displayless Linux execution. It does
-not install the Camoufox SDK, browser, or fingerprint model. Startup uses the
-packaged assets; system pip/Agent-installed drivers are not product availability
-evidence. Patchright preserves the trusted Runner proxy route, including loopback
-destinations, without a direct-network alternative.
+supplies Xvfb and native dependencies for displayless Linux execution. Startup
+uses the packaged assets; system pip/Agent-installed drivers are not product
+availability evidence. Patchright preserves the trusted Runner proxy route,
+including loopback destinations, without a direct-network alternative.
 
 Runner host tests install matching Chromium and native prerequisites separately
-from the product image. The representative product E2E covers failed application
-of an unsupported engine choice, source retirement, and explicit Patchright
-recovery while preserving the existing shell and Runtime/Runner identity.
-Profile reuse and restart reconciliation stay in narrower Runner and backend tests.
+from the product image. Browser-only replacement, profile reuse, and restart
+reconciliation are covered by Runner and backend tests.
 
 ## Supported Observation and Interaction
 

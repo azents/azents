@@ -11,10 +11,9 @@ BROWSER_CONFIGURATION_CAPABILITY = "browser.configuration"
 
 
 class BrowserImplementation(enum.StrEnum):
-    """Packaged product browsers; never an executable or profile override."""
+    """The installed product browser; never an executable or profile override."""
 
     PATCHRIGHT = "patchright"
-    CAMOUFOX = "camoufox"
 
 
 type BrowserApplicationState = Literal["unconfigured", "applying", "ready", "failed"]
@@ -30,7 +29,7 @@ class BrowserConfigurationRequest:
 @dataclass(frozen=True)
 class BrowserConfigurationStatus:
     intent_id: str | None
-    implementation: BrowserImplementation | None
+    implementation: str | None
     state: BrowserApplicationState
     reason_code: str | None
 
@@ -99,30 +98,22 @@ def decode_browser_configuration_status(value: object) -> BrowserConfigurationSt
     }:
         raise BrowserContractError("Invalid browser configuration status fields")
     intent = _identity(value["intent_id"], nullable=True)
-    implementation = value["implementation"]
-    if implementation is not None and not isinstance(implementation, str):
-        raise BrowserContractError("Invalid applied browser implementation")
-    try:
-        selected = (
-            None if implementation is None else BrowserImplementation(implementation)
-        )
-    except ValueError:
-        raise BrowserContractError(
-            "Unsupported applied browser implementation"
-        ) from None
+    # Reported values are observations, not supported choices. The coordinator
+    # only accepts evidence that matches the exact current intent and engine.
+    implementation = _identity(value["implementation"], nullable=True)
     state = value["state"]
     reason = _identity(value["reason_code"], nullable=True)
     match state:
         case "unconfigured":
-            if intent is not None or selected is not None or reason is not None:
+            if intent is not None or implementation is not None or reason is not None:
                 raise BrowserContractError("Inconsistent unconfigured browser evidence")
         case "applying" | "ready" | "failed":
             if (
                 intent is None
-                or selected is None
+                or implementation is None
                 or (state == "failed") != (reason is not None)
             ):
                 raise BrowserContractError("Inconsistent browser application evidence")
         case _:
             raise BrowserContractError("Invalid browser application state")
-    return BrowserConfigurationStatus(intent, selected, state, reason)
+    return BrowserConfigurationStatus(intent, implementation, state, reason)

@@ -1132,6 +1132,71 @@ async def test_runner_grpc_relays_operations_and_appends_events() -> None:
 
 
 @pytest.mark.asyncio
+async def test_runner_rejects_retired_browser_request_without_closing_stream() -> None:
+    store = InMemoryRuntimeCoordinationStore()
+    request_ids = iter(("retired-browser", "current-browser"))
+    service = RuntimeControlProtocolService(
+        store, request_id_factory=lambda: next(request_ids)
+    )
+    servicer = _servicer(service, store, FakeStateSink())
+
+    class CurrentBrowserIntent:
+        async def current_intent(
+            self, runtime_id: str, runner_generation: int, *, require_ready: bool
+        ) -> str | None:
+            assert runtime_id == "runtime-1"
+            assert not require_ready
+            return "current"
+
+    servicer.browser_configuration = CurrentBrowserIntent()
+    inbound = QueueIterator()
+    await inbound.put(_register_message())
+    stream = servicer.ConnectRunner(inbound, FakeGrpcContext())
+    try:
+        accepted = await anext(stream)
+        operation = RuntimeRunnerOperation(
+            runtime_id="runtime-1",
+            runner_generation=accepted.register_accepted.generation,
+            operation_type="browser.configure",
+            owner_session_id=None,
+            payload={
+                "intent_id": "previous",
+                "expected_intent_id": None,
+                "implementation": "camoufox",
+            },
+            deadline_at=datetime.now(UTC) + timedelta(seconds=30),
+            body_stream_id=None,
+            admission_authority=None,
+        )
+        retired = await service.dispatch_runner_operation(operation, created_at=_now())
+        current = await service.dispatch_runner_operation(
+            dataclasses.replace(
+                operation,
+                payload={
+                    "intent_id": "current",
+                    "expected_intent_id": "previous",
+                    "implementation": "patchright",
+                },
+            ),
+            created_at=_now(),
+        )
+        assert isinstance(retired, RuntimeDispatchResult)
+        assert isinstance(current, RuntimeDispatchResult)
+        message = await asyncio.wait_for(anext(stream), timeout=2)
+        assert message.request_id == "current-browser"
+        assert message.operation_request.operation_type == "browser.configure"
+        replies = await service.read_replies(
+            reply_stream_id=retired.reply_stream_id, after_cursor=None, limit=10
+        )
+        (reply,) = replies
+        assert reply.event.event_type is RuntimeReplyEventType.FINAL_ERROR
+        assert reply.event.final
+        assert reply.event.payload["error_code"] == "browser_stale_configuration"
+    finally:
+        await _close_stream(stream)
+
+
+@pytest.mark.asyncio
 async def test_runner_grpc_relays_typed_terminal_metadata_intents() -> None:
     store = InMemoryRuntimeCoordinationStore()
     service = RuntimeControlProtocolService(

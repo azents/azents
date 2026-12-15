@@ -34,11 +34,11 @@ The product Browser uses a native persistent Patchright context/profile for each
 concrete Session under the current Runner-reported Workspace. Tasks within that
 Session reuse site state; distinct Sessions do not share a browser context.
 Patchright retains its existing profile location. The Runner leaves historical
-Camoufox profile bytes untouched and does not copy them into Patchright.
+alternate-engine profile bytes untouched and does not copy them into Patchright.
 Applying a new browser intent retires live browser identities without
 recreating the Runtime or stopping unrelated shells/jobs. Runtime storage
 persistence owns the profile bytes, not a server checkpoint or profile
-export/restore service. See [Per-Agent Browser Engine](session-browser.md#per-agent-browser-engine).
+export/restore service. See [Per-Agent Browser Readiness](session-browser.md#per-agent-browser-readiness).
 
 Task/page/frame handles and resource incarnations belong to the live Runner
 manager. Runner replacement invalidates those identities without promising

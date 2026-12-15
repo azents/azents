@@ -20,14 +20,13 @@ from typing_extensions import Self
 
 class BrowserImplementation(str, Enum):
     """
-    Packaged product browsers; never an executable or profile override.
+    The installed product browser; never an executable or profile override.
     """
 
     """
     allowed enum values
     """
     PATCHRIGHT = 'patchright'
-    CAMOUFOX = 'camoufox'
 
     @classmethod
     def from_json(cls, json_str: str) -> Self:

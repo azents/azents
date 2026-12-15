@@ -4,12 +4,18 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import sqlalchemy as sa
+from alembic.config import Config as AlembicConfig
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from alembic.script import ScriptDirectory
 from azents_runtime_control.browser_configuration import (
     BrowserConfigurationStatus,
     BrowserImplementation,
 )
 from azents_runtime_control.runtime_configuration import RuntimeConfigurationEvidence
+from sqlalchemy.engine import Connection
 
+from azents.consts import PROJECT_ROOT
 from azents.core.browser_configuration import BrowserConfigurationDenial
 from azents.core.enums import (
     RuntimeDesiredState,
@@ -133,6 +139,119 @@ async def fixture(manager: SessionManager[WriteSession]) -> Fixture:
     )
 
 
+async def test_retirement_migrates_only_alternate_engine_intents(
+    rdb_session_manager: SessionManager[WriteSession],
+) -> None:
+    item = await fixture(rdb_session_manager)
+    config = AlembicConfig(PROJECT_ROOT / "db-schemas" / "rdb" / "alembic.ini")
+    node = ScriptDirectory.from_config(config).get_revision("dbd8381fc8a3")
+    assert node is not None
+
+    def upgrade(connection: Connection) -> None:
+        with Operations.context(MigrationContext.configure(connection)):
+            node.module.upgrade()
+
+    def downgrade(connection: Connection) -> None:
+        with Operations.context(MigrationContext.configure(connection)):
+            node.module.downgrade()
+
+    async with rdb_session_manager() as session:
+        writer = session.write_session
+        existing = await writer.get(RDBAgent, item.agent_id)
+        assert existing is not None
+        old_intent, old_updated_at = (
+            existing.browser_configuration_intent_id,
+            existing.updated_at,
+        )
+        already_patchright = await create_historical_agent(
+            session, workspace_id=item.workspace_id, name="Unchanged Patchright"
+        )
+        unchanged = await writer.get(RDBAgent, already_patchright)
+        assert unchanged is not None
+        unchanged_intent = unchanged.browser_configuration_intent_id
+        unchanged_updated_at = unchanged.updated_at
+        unchanged_next_at = unchanged.browser_application_next_at
+        # Restore the pre-migration enum inside this test's rollback transaction.
+        # ADD VALUE would not allow use of the new label before commit.
+        for sql in (
+            "SET CONSTRAINTS ALL IMMEDIATE",
+            "ALTER TYPE browser_implementation RENAME TO browser_implementation_test",
+            "CREATE TYPE browser_implementation AS ENUM ('patchright', 'camoufox')",
+            "ALTER TABLE agents ALTER COLUMN browser_implementation DROP DEFAULT",
+            "ALTER TABLE agents ALTER COLUMN browser_implementation "
+            "TYPE browser_implementation "
+            "USING browser_implementation::text::browser_implementation",
+            "ALTER TABLE agents ALTER COLUMN browser_implementation "
+            "SET DEFAULT 'patchright'",
+            "DROP TYPE browser_implementation_test",
+        ):
+            await writer.execute(sa.text(sql))
+        await writer.execute(
+            sa.text(
+                """
+                UPDATE agents SET browser_implementation = 'camoufox',
+                    browser_application_state = 'failed',
+                    browser_application_reason = 'browser_unavailable',
+                    browser_observed_runtime_id = :runtime,
+                    browser_observed_runner_generation = 7,
+                    browser_application_claim_id = :claim,
+                    browser_application_lease_until = now() + interval '1 minute'
+                WHERE id = :agent
+                """
+            ),
+            {"runtime": item.runtime_id, "agent": item.agent_id, "claim": "a" * 32},
+        )
+        await writer.execute(
+            sa.text(
+                """
+                UPDATE agents SET browser_application_state = 'ready',
+                    browser_observed_runtime_id = :runtime,
+                    browser_observed_runner_generation = 7
+                WHERE id = :agent
+                """
+            ),
+            {"runtime": item.runtime_id, "agent": already_patchright},
+        )
+        await (await writer.connection()).run_sync(upgrade)
+        await writer.refresh(existing)
+        await writer.refresh(unchanged)
+        assert existing.browser_implementation is BrowserImplementation.PATCHRIGHT
+        assert existing.browser_configuration_intent_id != old_intent
+        assert existing.browser_application_state.value == "applying"
+        assert existing.browser_application_reason is None
+        assert existing.browser_observed_runtime_id is None
+        assert existing.browser_observed_runner_generation is None
+        assert existing.browser_application_claim_id is None
+        assert existing.browser_application_lease_until is None
+        assert existing.browser_application_next_at is not None
+        assert existing.browser_enabled
+        assert existing.updated_at == old_updated_at
+        assert unchanged.browser_configuration_intent_id == unchanged_intent
+        assert unchanged.updated_at == unchanged_updated_at
+        assert unchanged.browser_application_state.value == "ready"
+        assert unchanged.browser_observed_runtime_id == item.runtime_id
+        assert unchanged.browser_observed_runner_generation == 7
+        assert unchanged.browser_application_next_at == unchanged_next_at
+        labels = await writer.execute(
+            sa.text("SELECT unnest(enum_range(NULL::browser_implementation))::text")
+        )
+        assert labels.scalars().all() == ["patchright"]
+
+        migrated_intent = existing.browser_configuration_intent_id
+        await (await writer.connection()).run_sync(downgrade)
+        labels = await writer.execute(
+            sa.text(
+                "SELECT enumlabel FROM pg_enum "
+                "WHERE enumtypid = 'browser_implementation'::regtype "
+                "ORDER BY enumsortorder"
+            )
+        )
+        assert labels.scalars().all() == ["patchright", "camoufox"]
+        await writer.refresh(existing)
+        assert existing.browser_implementation is BrowserImplementation.PATCHRIGHT
+        assert existing.browser_configuration_intent_id == migrated_intent
+
+
 async def test_sql_agent_creation_receives_distinct_initial_browser_intents(
     rdb_session_manager: SessionManager[WriteSession],
 ) -> None:
@@ -180,11 +299,11 @@ async def test_browser_writes_preserve_unrelated_agent_policy_evidence(
         workspace_id=item.workspace_id,
         workspace_user_id=item.admin_id,
         expected_intent_id=current.intent_id,
-        implementation=BrowserImplementation.CAMOUFOX,
+        implementation=BrowserImplementation.PATCHRIGHT,
         retry=False,
         now=item.now,
     )
-    assert saved.success and saved.value.intent_id != current.intent_id
+    assert saved.success and saved.value.intent_id == current.intent_id
     assert await policy_evidence() == original
     claim = await item.repository.claim_due(
         agent_id=item.agent_id,
@@ -229,7 +348,7 @@ async def test_workspace_owner_can_save_without_explicit_agent_admin(
         "workspace_id": item.workspace_id,
         "workspace_user_id": item.admin_id,
         "expected_intent_id": current.intent_id,
-        "implementation": BrowserImplementation.CAMOUFOX,
+        "implementation": BrowserImplementation.PATCHRIGHT,
         "retry": False,
         "now": item.now,
     }
@@ -244,10 +363,10 @@ async def test_workspace_owner_can_save_without_explicit_agent_admin(
         )
         await session.write_session.commit()
     saved = await item.repository.replace(**args)
-    assert saved.success and saved.value.requested is BrowserImplementation.CAMOUFOX
+    assert saved.success and saved.value.requested is BrowserImplementation.PATCHRIGHT
 
 
-async def test_defaults_and_authorized_exact_intent_save(
+async def test_defaults_and_exact_intent_retry_permissions(
     rdb_session_manager: SessionManager[WriteSession],
 ) -> None:
     item = await fixture(rdb_session_manager)
@@ -259,28 +378,18 @@ async def test_defaults_and_authorized_exact_intent_save(
         workspace_id=item.workspace_id,
         workspace_user_id="0" * 32,
         expected_intent_id=current.intent_id,
-        implementation=BrowserImplementation.CAMOUFOX,
+        implementation=BrowserImplementation.PATCHRIGHT,
         retry=False,
         now=item.now,
     )
     assert (
         not denied.success and denied.error is BrowserConfigurationDenial.ADMIN_REQUIRED
     )
-    changed = await item.repository.replace(
-        agent_id=item.agent_id,
-        workspace_id=item.workspace_id,
-        workspace_user_id=item.admin_id,
-        expected_intent_id=current.intent_id,
-        implementation=BrowserImplementation.CAMOUFOX,
-        retry=False,
-        now=item.now,
-    )
-    assert changed.success and changed.value.intent_id != current.intent_id
     stale = await item.repository.replace(
         agent_id=item.agent_id,
         workspace_id=item.workspace_id,
         workspace_user_id=item.admin_id,
-        expected_intent_id=current.intent_id,
+        expected_intent_id="0" * 32,
         implementation=BrowserImplementation.PATCHRIGHT,
         retry=False,
         now=item.now,
@@ -290,15 +399,15 @@ async def test_defaults_and_authorized_exact_intent_save(
         agent_id=item.agent_id,
         workspace_id=item.workspace_id,
         workspace_user_id=item.admin_id,
-        expected_intent_id=changed.value.intent_id,
-        implementation=BrowserImplementation.CAMOUFOX,
+        expected_intent_id=current.intent_id,
+        implementation=BrowserImplementation.PATCHRIGHT,
         retry=False,
         now=item.now,
     )
-    assert same.success and same.value.intent_id == changed.value.intent_id
+    assert same.success and same.value.intent_id == current.intent_id
 
 
-async def test_claim_supersession_lost_lease_and_generation_fence(
+async def test_claim_lease_expiry_and_generation_fence(
     rdb_session_manager: SessionManager[WriteSession],
 ) -> None:
     item = await fixture(rdb_session_manager)
@@ -320,33 +429,10 @@ async def test_claim_supersession_lost_lease_and_generation_fence(
         await item.repository.current_intent(item.runtime_id, 7, require_ready=True)
         is None
     )
-    newer = await item.repository.replace(
-        agent_id=item.agent_id,
-        workspace_id=item.workspace_id,
-        workspace_user_id=item.admin_id,
-        expected_intent_id=claim.intent_id,
-        implementation=BrowserImplementation.CAMOUFOX,
-        retry=False,
-        now=item.now,
-    )
-    assert newer.success
     assert not await item.repository.finish(
         claim,
         BrowserConfigurationStatus(
             claim.intent_id, claim.implementation, "ready", None
-        ),
-        item.now,
-    )
-    next_claim = await item.repository.claim_due(
-        agent_id=item.agent_id,
-        now=item.now,
-        lease_until=item.now + timedelta(seconds=10),
-    )
-    assert next_claim is not None and next_claim.intent_id == newer.value.intent_id
-    assert not await item.repository.finish(
-        next_claim,
-        BrowserConfigurationStatus(
-            next_claim.intent_id, next_claim.implementation, "ready", None
         ),
         item.now + timedelta(seconds=11),
     )
@@ -355,7 +441,7 @@ async def test_claim_supersession_lost_lease_and_generation_fence(
         now=item.now + timedelta(seconds=11),
         lease_until=item.now + timedelta(seconds=30),
     )
-    assert recovered is not None and recovered.claim_id != next_claim.claim_id
+    assert recovered is not None and recovered.claim_id != claim.claim_id
     async with rdb_session_manager() as session:
         await session.write_session.execute(
             sa.update(RDBAgentRuntime)
@@ -406,16 +492,13 @@ async def test_ready_failure_retry_and_offline_projection(
     )
     current = await item.repository.read(item.agent_id)
     assert current is not None and current.applied is BrowserImplementation.PATCHRIGHT
-    changed = await item.repository.replace(
-        agent_id=item.agent_id,
-        workspace_id=item.workspace_id,
-        workspace_user_id=item.admin_id,
-        expected_intent_id=claim.intent_id,
-        implementation=BrowserImplementation.CAMOUFOX,
-        retry=False,
-        now=item.now,
-    )
-    assert changed.success
+    async with rdb_session_manager() as session:
+        await session.write_session.execute(
+            sa.update(RDBAgentRuntime)
+            .where(RDBAgentRuntime.id == item.runtime_id)
+            .values(runner_generation=8)
+        )
+        await session.write_session.commit()
     next_claim = await item.repository.claim_due(
         agent_id=item.agent_id,
         now=item.now,
@@ -433,7 +516,7 @@ async def test_ready_failure_retry_and_offline_projection(
         item.now,
     )
     assert (
-        await item.repository.current_intent(item.runtime_id, 7, require_ready=True)
+        await item.repository.current_intent(item.runtime_id, 8, require_ready=True)
         is None
     )
     assert (
@@ -449,7 +532,7 @@ async def test_ready_failure_retry_and_offline_projection(
         workspace_id=item.workspace_id,
         workspace_user_id=item.admin_id,
         expected_intent_id=next_claim.intent_id,
-        implementation=BrowserImplementation.CAMOUFOX,
+        implementation=BrowserImplementation.PATCHRIGHT,
         retry=True,
         now=item.now,
     )
@@ -465,7 +548,7 @@ async def test_ready_failure_retry_and_offline_projection(
     assert (
         offline is not None
         and offline.state == "offline"
-        and offline.requested is BrowserImplementation.CAMOUFOX
+        and offline.requested is BrowserImplementation.PATCHRIGHT
     )
     assert (
         await item.repository.claim_due(

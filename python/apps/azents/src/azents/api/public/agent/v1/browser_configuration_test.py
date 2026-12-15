@@ -44,7 +44,7 @@ def service() -> AsyncMock:
     configured = AgentBrowserConfiguration(
         agent_id="agent",
         intent_id=INTENT,
-        requested=BrowserImplementation.CAMOUFOX,
+        requested=BrowserImplementation.PATCHRIGHT,
         applied=None,
         state="offline",
         reason_code=None,
@@ -64,7 +64,7 @@ def test_save_forwards_exact_identity_choice_and_explicit_retry() -> None:
             PATH,
             json={
                 "expected_intent_id": INTENT,
-                "implementation": "camoufox",
+                "implementation": "patchright",
                 "retry": False,
             },
         )
@@ -74,7 +74,7 @@ def test_save_forwards_exact_identity_choice_and_explicit_retry() -> None:
         workspace_id="workspace",
         workspace_user_id="member",
         expected_intent_id=INTENT,
-        implementation=BrowserImplementation.CAMOUFOX,
+        implementation=BrowserImplementation.PATCHRIGHT,
         retry=False,
     )
 
@@ -82,7 +82,7 @@ def test_save_forwards_exact_identity_choice_and_explicit_retry() -> None:
 @pytest.mark.parametrize(
     "body",
     [
-        {"implementation": "camoufox", "retry": False},
+        {"implementation": "patchright", "retry": False},
         {
             "expected_intent_id": INTENT,
             "implementation": "arbitrary-browser",
@@ -92,11 +92,16 @@ def test_save_forwards_exact_identity_choice_and_explicit_retry() -> None:
             "expected_intent_id": INTENT,
             "implementation": "camoufox",
             "retry": False,
+        },
+        {
+            "expected_intent_id": INTENT,
+            "implementation": "patchright",
+            "retry": False,
             "executable": "/tmp/browser",
         },
         {
             "expected_intent_id": INTENT,
-            "implementation": "camoufox",
+            "implementation": "patchright",
             "retry": False,
             "profile": "/tmp/profile",
         },
@@ -131,7 +136,7 @@ def test_save_permissions_and_stale_intents_are_not_success(
             PATH,
             json={
                 "expected_intent_id": INTENT,
-                "implementation": "camoufox",
+                "implementation": "patchright",
                 "retry": True,
             },
         )
@@ -144,7 +149,7 @@ def test_read_returns_requested_and_applied_without_allocating_runtime() -> None
         response = client.get(PATH)
     assert response.status_code == 200
     assert (
-        response.json()["requested"] == "camoufox"
+        response.json()["requested"] == "patchright"
         and response.json()["applied"] is None
     )
     mock.replace.assert_not_awaited()

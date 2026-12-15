@@ -10,6 +10,7 @@ from azents_runtime_control.browser_configuration import (
     BrowserConfigurationRequest,
     BrowserConfigurationStatus,
     BrowserImplementation,
+    decode_browser_configuration_status,
 )
 
 from azents.core.browser_configuration import BrowserApplicationClaim
@@ -40,7 +41,7 @@ def harness() -> Harness:
     claim = BrowserApplicationClaim(
         "agent",
         "current",
-        BrowserImplementation.CAMOUFOX,
+        BrowserImplementation.PATCHRIGHT,
         "claim",
         "runtime",
         7,
@@ -78,7 +79,7 @@ async def test_runner_report_reconciles_only_current_bound_agent() -> None:
     item = harness()
     item.repository.agent_for_runtime.return_value = "agent"
     item.runner.browser_configuration_control.return_value = BrowserConfigurationStatus(
-        "current", BrowserImplementation.CAMOUFOX, "ready", None
+        "current", BrowserImplementation.PATCHRIGHT, "ready", None
     )
     await item.coordinator.reconcile_runtime("runtime", 7)
     item.repository.agent_for_runtime.assert_awaited_once_with("runtime", 7)
@@ -96,7 +97,7 @@ async def test_former_runner_report_cannot_trigger_application() -> None:
 async def test_status_reconciliation_does_not_reset_correct_browser() -> None:
     item = harness()
     ready = BrowserConfigurationStatus(
-        "current", BrowserImplementation.CAMOUFOX, "ready", None
+        "current", BrowserImplementation.PATCHRIGHT, "ready", None
     )
     item.runner.browser_configuration_control.return_value = ready
     assert await item.coordinator.apply_once("agent")
@@ -105,22 +106,32 @@ async def test_status_reconciliation_does_not_reset_correct_browser() -> None:
     assert item.repository.finish.call_args.args[:2] == (item.claim, ready)
 
 
-async def test_new_intent_applies_with_exact_runner_observed_predecessor() -> None:
+@pytest.mark.parametrize("previous_engine", ["patchright", "camoufox"])
+async def test_new_intent_applies_with_exact_runner_observed_predecessor(
+    previous_engine: str,
+) -> None:
     item = harness()
+    ready = BrowserConfigurationStatus(
+        "current", BrowserImplementation.PATCHRIGHT, "ready", None
+    )
     item.runner.browser_configuration_control.side_effect = [
-        BrowserConfigurationStatus(
-            "old", BrowserImplementation.PATCHRIGHT, "ready", None
+        decode_browser_configuration_status(
+            {
+                "intent_id": "old",
+                "implementation": previous_engine,
+                "state": "ready",
+                "reason_code": None,
+            }
         ),
-        BrowserConfigurationStatus(
-            "current", BrowserImplementation.CAMOUFOX, "ready", None
-        ),
+        ready,
     ]
     await item.coordinator.apply_once("agent")
     assert item.runner.browser_configuration_control.await_count == 2
     assert item.runner.browser_configuration_control.call_args.kwargs[
         "request"
-    ] == BrowserConfigurationRequest("current", "old", BrowserImplementation.CAMOUFOX)
+    ] == BrowserConfigurationRequest("current", "old", BrowserImplementation.PATCHRIGHT)
     item.repository.finish.assert_awaited_once()
+    assert item.repository.finish.call_args.args[:2] == (item.claim, ready)
 
 
 @pytest.mark.parametrize("state", ["applying", "failed"])
@@ -130,11 +141,11 @@ async def test_in_progress_and_failed_current_intent_are_not_reapplied(
     item = harness()
     status = (
         BrowserConfigurationStatus(
-            "current", BrowserImplementation.CAMOUFOX, "applying", None
+            "current", BrowserImplementation.PATCHRIGHT, "applying", None
         )
         if state == "applying"
         else BrowserConfigurationStatus(
-            "current", BrowserImplementation.CAMOUFOX, "failed", "browser_unavailable"
+            "current", BrowserImplementation.PATCHRIGHT, "failed", "browser_unavailable"
         )
     )
     item.runner.browser_configuration_control.return_value = status

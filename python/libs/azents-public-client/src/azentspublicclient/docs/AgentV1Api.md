@@ -1124,7 +1124,7 @@ Name | Type | Description  | Notes
 
 Get Browser Configuration
 
-Read requested choice and current-Runner application evidence.
+Read current-Runner browser initialization evidence.
 
 ### Example
 
@@ -2058,7 +2058,7 @@ Name | Type | Description  | Notes
 
 Replace Browser Configuration
 
-Save confirmed selection and immediately start browser-only application.
+Retry failed browser initialization for the exact current intent.
 
 ### Example
 

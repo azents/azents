@@ -1,4 +1,4 @@
-"""Per-Agent browser selection and exact-current application evidence."""
+"""Per-Agent browser initialization status and retry."""
 
 from typing import Annotated, NoReturn, assert_never
 
@@ -53,7 +53,7 @@ async def get_browser_configuration(
     *,
     agent_id: str,
 ) -> AgentBrowserConfiguration:
-    """Read requested choice and current-Runner application evidence."""
+    """Read current-Runner browser initialization evidence."""
     result = await service.read(
         agent_id=agent_id,
         workspace_id=member.workspace_id,
@@ -73,7 +73,7 @@ async def replace_browser_configuration(
     agent_id: str,
     request_body: BrowserConfigurationReplaceRequest,
 ) -> AgentBrowserConfiguration:
-    """Save confirmed selection and immediately start browser-only application."""
+    """Retry failed browser initialization for the exact current intent."""
     result = await service.replace(
         agent_id=agent_id,
         workspace_id=member.workspace_id,

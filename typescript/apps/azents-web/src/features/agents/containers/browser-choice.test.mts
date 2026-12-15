@@ -9,11 +9,9 @@ import {
 function fixture(enabled: boolean | null): {
   harness: HookHarness;
   mutations: unknown[];
-  setEnabled: (value: boolean) => void;
 } {
   const harness = new HookHarness();
   const mutations: unknown[] = [];
-  let browserEnabled = enabled;
   const configuration = {
     intent_id: "intent-1",
     requested: "patchright",
@@ -28,7 +26,7 @@ function fixture(enabled: boolean | null): {
       "@/shared/agent-session/useAgentLifecycle": {
         useAgentLifecycle: (): unknown => ({
           agent: {
-            browser_enabled: browserEnabled,
+            browser_enabled: enabled,
             toolkit_management_available: true,
           },
           readOnly: false,
@@ -64,54 +62,33 @@ function fixture(enabled: boolean | null): {
   return {
     harness,
     mutations,
-    setEnabled: (value): void => {
-      browserEnabled = value;
-    },
   };
 }
 
 for (const enabled of [false, null]) {
-  void test(`browser ${String(enabled)} blocks engine selection and retry`, () => {
+  void test(`browser ${String(enabled)} blocks retry`, () => {
     const { harness, mutations } = fixture(enabled);
-    let view = harness.render();
+    const view = harness.render();
     assert.equal(object(view.state).browserEnabled, false);
     assert.equal(object(view.state).readOnly, true);
-    invoke(view.onSelect, "camoufox");
-    view = harness.render();
-    assert.equal(object(view.state).confirmation, null);
-    invoke(view.onConfirm);
     invoke(view.onRetry);
-    view = harness.render();
-    assert.equal(object(view.state).confirmation, null);
-    invoke(view.onConfirm);
     assert.equal(mutations.length, 0);
   });
 }
 
-void test("disabling Browser blocks an already drafted engine confirmation", () => {
-  const { harness, mutations, setEnabled } = fixture(true);
-  let view = harness.render();
-  invoke(view.onSelect, "camoufox");
-  view = harness.render();
-  assert.equal(object(view.state).confirmation, "camoufox");
-  setEnabled(false);
-  view = harness.render();
-  assert.equal(object(view.state).confirmation, null);
-  invoke(view.onConfirm);
-  assert.equal(mutations.length, 0);
-});
-
-void test("enabled Browser preserves engine selection and explicit retry", () => {
+void test("failed Browser startup retries Patchright for the exact intent", () => {
   const { harness, mutations } = fixture(true);
-  let view = harness.render();
-  invoke(view.onSelect, "camoufox");
-  view = harness.render();
-  invoke(view.onConfirm);
-  assert.equal(object(mutations[0]).implementation, "camoufox");
-  assert.equal(object(mutations[0]).retry, false);
-  invoke(view.onRetry);
-  view = harness.render();
-  invoke(view.onConfirm);
-  assert.equal(object(mutations[1]).implementation, "patchright");
-  assert.equal(object(mutations[1]).retry, true);
+  invoke(harness.render().onRetry);
+  assert.deepEqual(
+    mutations.map((mutation) => ({ ...object(mutation) })),
+    [
+      {
+        handle: "workspace",
+        agentId: "agent-1",
+        expectedIntentId: "intent-1",
+        implementation: "patchright",
+        retry: true,
+      },
+    ],
+  );
 });

@@ -164,12 +164,11 @@ class BrowserConfigurationRepository:
                 return Failure(BrowserConfigurationDenial.AGENT_INACTIVE)
             if agent.browser_configuration_intent_id != expected_intent_id:
                 return Failure(BrowserConfigurationDenial.STALE_INTENT)
-            if agent.browser_implementation != implementation or (
+            if (
                 retry
                 and agent.browser_application_state
                 is AgentBrowserApplicationState.FAILED
             ):
-                agent.browser_implementation = implementation
                 agent.browser_configuration_intent_id = uuid7().hex
                 agent.browser_application_state = AgentBrowserApplicationState.APPLYING
                 agent.browser_observed_runtime_id = None

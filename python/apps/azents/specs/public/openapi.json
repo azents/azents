@@ -12,7 +12,7 @@
           "Agent v1"
         ],
         "summary": "Get Browser Configuration",
-        "description": "Read requested choice and current-Runner application evidence.",
+        "description": "Read current-Runner browser initialization evidence.",
         "operationId": "agent_v1_get_browser_configuration",
         "security": [
           {
@@ -67,7 +67,7 @@
           "Agent v1"
         ],
         "summary": "Replace Browser Configuration",
-        "description": "Save confirmed selection and immediately start browser-only application.",
+        "description": "Retry failed browser initialization for the exact current intent.",
         "operationId": "agent_v1_replace_browser_configuration",
         "security": [
           {
@@ -29935,11 +29935,10 @@
       "BrowserImplementation": {
         "type": "string",
         "enum": [
-          "patchright",
-          "camoufox"
+          "patchright"
         ],
         "title": "BrowserImplementation",
-        "description": "Packaged product browsers; never an executable or profile override."
+        "description": "The installed product browser; never an executable or profile override."
       },
       "BrowserPageResponse": {
         "properties": {

@@ -35,7 +35,7 @@ def request(
     return BrowserConfigurationRequest(intent, expected, implementation)
 
 
-async def test_failed_engine_intent_retires_only_browser_and_allows_recovery(
+async def test_new_browser_intent_retires_only_browser(
     tmp_path: Path, site: str
 ) -> None:
     budget = Budget()
@@ -95,16 +95,14 @@ async def test_failed_engine_intent_retires_only_browser_and_allows_recovery(
             controller.run(viewer_scope, transport.receive, transport.send)
         )
         await transport.frame()
-        failed = await controller.configure(
-            request("second", "first", BrowserImplementation.CAMOUFOX)
+        replacement = await controller.configure(
+            request("second", "first", BrowserImplementation.PATCHRIGHT)
         )
-        assert failed.state == "failed"
-        assert failed.reason_code == "browser_unavailable"
+        assert replacement.state == "ready"
         with pytest.raises(asyncio.CancelledError):
             await attachment
-        with pytest.raises(BrowserFailure) as unavailable:
+        with pytest.raises(BrowserFailure):
             controller.validate(viewer_scope)
-        assert unavailable.value.code == "browser_unavailable"
         assert budget.bytes == 0
         assert operations._processes[process.process_id] is process
         assert process.process.returncode is None
@@ -131,15 +129,11 @@ async def test_failed_engine_intent_retires_only_browser_and_allows_recovery(
             await controller.configure(
                 request("late", "first", BrowserImplementation.PATCHRIGHT)
             )
-        recovered = await controller.configure(
-            request("third", "second", BrowserImplementation.PATCHRIGHT)
-        )
-        assert recovered.state == "ready"
         current = controller.manager
         assert current is not None and current is not old
         current.validate_operation("runtime", generation)
         await controller.execute(
-            "third", BrowserOpenCommand(authority(tmp_path), None, site, None)
+            "second", BrowserOpenCommand(authority(tmp_path), None, site, None)
         )
         assert generation == 7
     finally:
@@ -199,7 +193,9 @@ async def test_superseded_startup_never_promotes_old_intent(tmp_path: Path) -> N
     old = await created.get()
     await old.started.wait()
     second = asyncio.create_task(
-        controller.configure(request("second", "first", BrowserImplementation.CAMOUFOX))
+        controller.configure(
+            request("second", "first", BrowserImplementation.PATCHRIGHT)
+        )
     )
     await superseded.wait()
     old.release.set()
@@ -217,13 +213,13 @@ async def test_superseded_startup_never_promotes_old_intent(tmp_path: Path) -> N
 
 
 async def test_lost_response_reconciles_without_restart(tmp_path: Path) -> None:
-    manager = ControlledManager(tmp_path, BrowserImplementation.CAMOUFOX)
+    manager = ControlledManager(tmp_path, BrowserImplementation.PATCHRIGHT)
     controller = RunnerBrowserController(
         lambda _: manager,
         lambda manager: RunnerBrowserViewer(manager, Budget()),
         BrowserInputKey(),
     )
-    intent = request("first", None, BrowserImplementation.CAMOUFOX)
+    intent = request("first", None, BrowserImplementation.PATCHRIGHT)
     call = asyncio.create_task(controller.configure(intent))
     await manager.started.wait()
     call.cancel()
@@ -240,7 +236,7 @@ async def test_lost_response_reconciles_without_restart(tmp_path: Path) -> None:
 async def test_failed_startup_never_falls_back_or_replays_same_intent(
     tmp_path: Path,
 ) -> None:
-    manager = ControlledManager(tmp_path, BrowserImplementation.CAMOUFOX)
+    manager = ControlledManager(tmp_path, BrowserImplementation.PATCHRIGHT)
     manager.fail_startup = True
     manager.release.set()
     controller = RunnerBrowserController(
@@ -248,11 +244,11 @@ async def test_failed_startup_never_falls_back_or_replays_same_intent(
         lambda manager: RunnerBrowserViewer(manager, Budget()),
         BrowserInputKey(),
     )
-    intent = request("first", None, BrowserImplementation.CAMOUFOX)
+    intent = request("first", None, BrowserImplementation.PATCHRIGHT)
     result = await controller.configure(intent)
     assert (
         result.state == "failed"
-        and result.implementation is BrowserImplementation.CAMOUFOX
+        and result.implementation is BrowserImplementation.PATCHRIGHT
     )
     manager.fail_startup = False
     assert (await controller.configure(intent)).state == "failed"
@@ -279,13 +275,13 @@ async def test_unconfirmed_retirement_never_starts_competing_browser(
     await controller.configure(request("first", None, BrowserImplementation.PATCHRIGHT))
     created[0].fail_cleanup = True
     second = await controller.configure(
-        request("second", "first", BrowserImplementation.CAMOUFOX)
+        request("second", "first", BrowserImplementation.PATCHRIGHT)
     )
     assert second.state == "failed" and second.reason_code == "browser_cleanup_failed"
     assert len(created) == 1
     created[0].fail_cleanup = False
     third = await controller.configure(
-        request("third", "second", BrowserImplementation.CAMOUFOX)
+        request("third", "second", BrowserImplementation.PATCHRIGHT)
     )
     assert third.state == "failed" and third.reason_code == "browser_cleanup_failed"
     assert len(created) == 1
@@ -299,14 +295,14 @@ async def test_unexpected_startup_failure_is_failed_evidence_without_private_val
         async def initialize(self) -> None:
             raise ValueError("private-startup-canary")
 
-    manager = BrokenManager(tmp_path, BrowserImplementation.CAMOUFOX)
+    manager = BrokenManager(tmp_path, BrowserImplementation.PATCHRIGHT)
     controller = RunnerBrowserController(
         lambda _: manager,
         lambda manager: RunnerBrowserViewer(manager, Budget()),
         BrowserInputKey(),
     )
     result = await controller.configure(
-        request("first", None, BrowserImplementation.CAMOUFOX)
+        request("first", None, BrowserImplementation.PATCHRIGHT)
     )
     assert (
         result.state == "failed" and result.reason_code == "browser_application_failed"
