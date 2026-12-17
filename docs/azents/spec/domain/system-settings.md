@@ -373,9 +373,13 @@ The current policy applies to existing and future displaced events at each pass.
 Retention starts at first successful compaction displacement, stored as
 `events.compacted_at`, and does not restart with later compaction. The independent
 five-minute `compacted_event_cleanup` task deletes at most 1,000 expired events per
-pass, strictly before the current head and only through the ModelFile GC cursor.
-Pending/running Run inputs remain protected. Unlimited skips deletion; changing
-back to Unlimited cannot restore already deleted history.
+pass. A Session must have a valid compaction summary as its current head.
+Events must be strictly before that head and at or before the
+[ModelFile GC cursor](../flow/periodic-execution.md#file-lifecycle-cleanup-task).
+Pending/running Run input references and open
+[Vault request anchors](agent-vault.md#state-and-access) remain protected.
+Unlimited skips this cleanup; changing back to Unlimited cannot restore already
+deleted history.
 
 Admin Web exposes a separate Unlimited/whole-days editor and save action on the
 existing retention screen, with expiration semantics, irreversible deletion

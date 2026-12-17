@@ -114,10 +114,12 @@ existing compaction repository directly composes the COMPACTION success mutation
 with summary/head and Tool Search writes; foreground terminal settlement remains
 in its separate output-completion operation.
 
-Old events remain queryable. The head pointer changes which ascending event-ID range is used for
-future model input. Input appended while summary generation is running invalidates the fixed plan;
-the completed summary is discarded without a marker or head change, and a later attempt rebuilds
-from current durable history.
+The new summary starts the subsequent model-input range. Moving the head does
+not remove old events from Chat or history queries; retained events still pass
+through the normal visibility rules. A changed head or non-reverted transcript
+tail during summary generation invalidates the fixed plan. The completed summary
+is discarded without a marker or head change, and a later attempt rebuilds from
+current durable history.
 
 ## Memory Context Boundary
 
@@ -382,14 +384,12 @@ the immediate shape of the recent interaction.
   All routes use the captured candidate settings and foreground output-cap clamp;
   checkpoint character retention does not create a provider output ceiling.
 - Summary content is bounded by the runtime char guard after the model returns.
-- UI/audit history includes retained pre-compaction events. ModelFile GC may
-  delete unpinned ModelFile blobs behind the head; the separate
-  `compacted_event_cleanup` task may then delete expired pre-head events according
-  to first-displacement age and the current compacted-event retention policy.
-  Cleanup preserves the current summary/head and later events, waits for the
-  file-GC cursor and protects pending/running Run input references and open
-  [Vault request anchors](../domain/agent-vault.md#state-and-access). Unlimited
-  retention (the default) preserves original events indefinitely.
+- Pre-head transcript retention is separate from ModelFile retention.
+  [ModelFile GC](periodic-execution.md#file-lifecycle-cleanup-task) advances its cursor
+  based on file metadata, not successful blob deletion.
+  [Compacted-event retention](../domain/system-settings.md#compacted-event-retention-policy)
+  uses that cursor to bound later event deletion; moving the model-input head or
+  expiring a ModelFile alone does not delete event history.
 - Legacy SDK compaction packages are not part of production compaction.
 
 ## External Channel Continuity
