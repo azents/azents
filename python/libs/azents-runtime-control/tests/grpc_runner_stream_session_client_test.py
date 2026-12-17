@@ -3,7 +3,9 @@
 import asyncio
 import inspect
 from collections.abc import AsyncIterator
+from unittest.mock import create_autospec
 
+import grpc
 import pytest
 
 from azents_runtime_control.grpc_runner_stream_session_client import (
@@ -316,6 +318,70 @@ async def test_close_cleans_up_before_propagating_handler_failure(
         if record.name == "azents_runtime_control.grpc_runner_stream_session_client"
         and record.exc_info is not None
     ]
+
+
+async def test_close_propagates_caller_cancellation_after_receiver_cleanup() -> None:
+    cleanup_started = asyncio.Event()
+    release_cleanup = asyncio.Event()
+    cleanup_finished = asyncio.Event()
+    channel = create_autospec(grpc.aio.Channel, instance=True)
+
+    async def stream(
+        requests: AsyncIterator[
+            runtime_stream_session_pb2.RuntimeStreamSessionEnvelope
+        ],
+        *,
+        metadata: object = None,
+    ) -> AsyncIterator[runtime_stream_session_pb2.RuntimeStreamSessionEnvelope]:
+        del metadata
+        await anext(requests)
+        yield _envelope("accepted")
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cleanup_started.set()
+            await release_cleanup.wait()
+            async with asyncio.timeout(1):
+                with pytest.raises(RuntimeError, match="cannot close its own session"):
+                    await client.close()
+            cleanup_finished.set()
+
+    async def handler(
+        envelope: runtime_stream_session_pb2.RuntimeStreamSessionEnvelope,
+    ) -> None:
+        pytest.fail("No data envelope was expected")
+
+    client = GrpcRunnerStreamSessionClient(
+        stream,
+        runner_auth_token="token-a",
+        channel=channel,
+        outbound_resources=None,
+    )
+
+    async def close_and_check_cleanup() -> None:
+        try:
+            await client.close()
+        except asyncio.CancelledError:
+            assert cleanup_finished.is_set()
+            channel.close.assert_awaited_once()
+            assert client.receiver_task is None
+            raise
+
+    async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+        await client.start(
+            _envelope("heartbeat"), handler, _failure_handler, timeout_seconds=1
+        )
+        client.activate()
+        close_task = tasks.create_task(close_and_check_cleanup())
+        await cleanup_started.wait()
+        close_task.cancel("caller stopped")
+        release_cleanup.set()
+        with pytest.raises(asyncio.CancelledError, match="caller stopped"):
+            await close_task
+
+    assert cleanup_finished.is_set()
+    assert client.receiver_task is None
+    await client.close()
 
 
 async def test_start_failure_cleans_up_without_receiver_task() -> None:
