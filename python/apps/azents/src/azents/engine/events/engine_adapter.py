@@ -192,10 +192,16 @@ from azents.engine.tooling.tool_search import (
     make_tool_search_tool,
     project_tool_catalog,
 )
+from azents.engine.tools.image_edit_references import (
+    ImageEditReferences,
+    ImageEditRuntimeToolkit,
+    RecentImageCapture,
+)
 from azents.engine.tools.openai_image_generation import (
     OPENAI_IMAGE_DEFAULT_MODEL,
     OpenAIImageGenerationExecutor,
     openai_images_client_factory,
+    sanitize_image_tool_call,
 )
 from azents.engine.tools.run_tool_to_file import (
     RUN_TOOL_TO_FILE_NAME,
@@ -455,7 +461,10 @@ class AgentEngineAdapter:
         ).make_tool()
 
     def _openai_image_generation_tool(
-        self, request: RunRequest, selection: BuiltinToolSpec
+        self,
+        request: RunRequest,
+        selection: BuiltinToolSpec,
+        references: ImageEditReferences,
     ) -> FunctionTool:
         """Bind the selected OpenAI integration to a client image tool."""
         access_token = request.credential_kwargs.get("api_key")
@@ -531,6 +540,7 @@ class AgentEngineAdapter:
         return OpenAIImageGenerationExecutor(
             model_identifier=model_identifier,
             client_factory=client_factory,
+            load_references=references.load,
             refresh_credential=(
                 refresh_credential
                 if request.provider == LLMProvider.CHATGPT_OAUTH
@@ -770,13 +780,37 @@ class AgentEngineAdapter:
                 ],
             )
             client_builtin_tools: list[FunctionTool] = []
+            image_references: ImageEditReferences | None = None
+            image_capture: RecentImageCapture | None = None
             for tool in resolved_builtin_tools.client_executed:
                 if tool.name == "image_generation" and request.provider in {
                     LLMProvider.OPENAI,
                     LLMProvider.CHATGPT_OAUTH,
                 }:
+                    image_runtime = next(
+                        (
+                            binding.toolkit
+                            for binding in catalog.active_toolkit_bindings
+                            if isinstance(binding.toolkit, ImageEditRuntimeToolkit)
+                        ),
+                        None,
+                    )
+                    image_references = ImageEditReferences(
+                        authority=context.resource_authority,
+                        exchange=self.exchange_file_service,
+                        artifacts=self.artifact_service,
+                        model_files=self.model_file_service,
+                        runtime_reader=(
+                            image_runtime.image_edit_runtime_reader()
+                            if image_runtime is not None
+                            else None
+                        ),
+                    )
+                    image_capture = RecentImageCapture(model_file_resolver, transcript)
                     client_builtin_tools.append(
-                        self._openai_image_generation_tool(request, tool)
+                        self._openai_image_generation_tool(
+                            request, tool, image_references
+                        )
                     )
                     continue
                 if tool.name == "image_generation" and request.provider in {
@@ -998,7 +1032,7 @@ class AgentEngineAdapter:
                 prompt_cache_scope=request.session_id,
                 model_developer=request.model_developer,
                 model_capabilities=request.model_capabilities,
-                model_file_resolver=model_file_resolver,
+                model_file_resolver=image_capture or model_file_resolver,
                 historical_plaintext_custom_supported=(
                     historical_plaintext_custom_supported
                 ),
@@ -1068,12 +1102,27 @@ class AgentEngineAdapter:
                 )
 
             try:
-                native_request = lowerer.lower(
-                    transcript,
-                    model=model,
-                    native_replay_context=catalog.native_replay_context,
-                    system_prompt=system_prompt_result.prompt,
-                )
+                if isinstance(lowerer, OpenAIResponsesLowerer):
+                    native_request = lowerer.lower(
+                        transcript,
+                        model=model,
+                        native_replay_context=catalog.native_replay_context,
+                        system_prompt=system_prompt_result.prompt,
+                        observe_event_input=(
+                            image_capture.finish_event
+                            if image_capture is not None
+                            else None
+                        ),
+                    )
+                else:
+                    native_request = lowerer.lower(
+                        transcript,
+                        model=model,
+                        native_replay_context=catalog.native_replay_context,
+                        system_prompt=system_prompt_result.prompt,
+                    )
+                if image_references is not None and image_capture is not None:
+                    image_references.recent = image_capture.seal()
                 if isinstance(native_request, PydanticAIRequest):
                     native_request = dataclasses.replace(
                         native_request,
@@ -1099,12 +1148,18 @@ class AgentEngineAdapter:
                 if isinstance(requested_service_tier, str)
                 else None
             )
+
+            def enrich_call(call: ClientToolCallPayload) -> ClientToolCallPayload:
+                if image_references is not None:
+                    call = sanitize_image_tool_call(call)
+                return catalog.enrich_client_tool_call(call)
+
             return PreparedModelCall(
                 native_request=native_request,
                 inference_state=request.inference_state,
                 system_prompt_analysis=system_prompt_result.analysis,
                 tool_executor=prepared_tool_executor,
-                enrich_client_tool_call=catalog.enrich_client_tool_call,
+                enrich_client_tool_call=enrich_call,
                 on_turn_end=on_turn_end,
             )
 

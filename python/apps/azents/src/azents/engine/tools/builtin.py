@@ -94,6 +94,10 @@ from azents.engine.tools.delete_file import make_delete_file_tool
 from azents.engine.tools.edit import RuntimeEditTarget, make_edit_tool
 from azents.engine.tools.glob import make_glob_tool
 from azents.engine.tools.grep import make_grep_tool
+from azents.engine.tools.image_edit_references import (
+    LoadedImageReference,
+    RuntimeImageReferenceReader,
+)
 from azents.engine.tools.import_file import (
     ImportFileStagingConfiguration,
     make_import_file_tool,
@@ -152,7 +156,11 @@ from azents.runtime.control_protocol.vault_sealing import (
     VaultSealError,
     seal_browser_input,
 )
-from azents.runtime.transfer.runtime_image_read import RuntimeImageReadService
+from azents.runtime.transfer.runtime_image_read import (
+    RuntimeImageReadError,
+    RuntimeImageReadRequest,
+    RuntimeImageReadService,
+)
 from azents.runtime.transfer.runtime_to_provider import (
     RuntimeToProviderDeliveryExecutor,
 )
@@ -1016,6 +1024,7 @@ class RuntimeToolkit(AgentsAppendixMixin, Toolkit[ShellToolkitConfig]):
         self.instruction_context_store: RuntimeInstructionContextStore | None = None
         self._expected_runtime_authority: RuntimeOperationAuthority | None = None
         self._run_tool_to_file_context: RunToolToFileRuntimeContext | None = None
+        self._edit_image_reader: RuntimeImageReferenceReader | None = None
         self._execution_owner: SessionExecutionOwner | None = None
         self._readable_file_storage: RuntimeRunnerFileStorage | None = None
 
@@ -1277,6 +1286,7 @@ class RuntimeToolkit(AgentsAppendixMixin, Toolkit[ShellToolkitConfig]):
         :return: Current state (tools + prompt)
         """
         self._run_tool_to_file_context = None
+        self._edit_image_reader = None
         if not await self._runtime_toolkit_allowed():
             return ToolkitState(status=ToolkitStatus.DISABLED, tools=[])
 
@@ -1488,6 +1498,66 @@ class RuntimeToolkit(AgentsAppendixMixin, Toolkit[ShellToolkitConfig]):
                 staging_configuration=self.import_file_staging_configuration,
                 revalidate_authority=revalidate_resource_authority,
             )
+            image_reader = self.runtime_image_read_service
+            if image_reader is not None and "read_image" not in self._excluded_tools:
+
+                async def require_edit_image_access() -> bool:
+                    try:
+                        await capability_resolver.require(
+                            RuntimeCapability.RUNTIME_TRANSFER
+                        )
+                        return await revalidate_resource_authority()
+                    except RuntimeCapabilityDeniedError:
+                        return False
+
+                async def read_edit_image(
+                    path: str, maximum_size: int
+                ) -> LoadedImageReference:
+                    try:
+                        await capability_resolver.require(
+                            RuntimeCapability.RUNTIME_TRANSFER
+                        )
+                        stat = await file_ss.stat(path, agent_id=authority.agent_id)
+                        size = stat.get("size")
+                        if type(size) is not int or not 0 < size <= maximum_size:
+                            raise FunctionToolError(
+                                "The Runtime image is not a regular file "
+                                "or exceeds the input byte limit."
+                            )
+                        body = await image_reader.read_original(
+                            RuntimeImageReadRequest(
+                                runtime_path=path,
+                                filename=PurePosixPath(path).name,
+                                media_type="application/octet-stream",
+                                expected_size=size,
+                                authority=authority,
+                                target=await resolve_image_target(),
+                            ),
+                            maximum_size=maximum_size,
+                        )
+                        await capability_resolver.require(
+                            RuntimeCapability.RUNTIME_TRANSFER
+                        )
+                        if not await revalidate_resource_authority():
+                            raise FunctionToolError(
+                                "Runtime image access is unavailable."
+                            )
+                        return LoadedImageReference(body, require_edit_image_access)
+                    except asyncio.CancelledError:
+                        raise
+                    except (
+                        RuntimeCapabilityDeniedError,
+                        RuntimeImageReadError,
+                        RuntimeStorageError,
+                        OSError,
+                        ValueError,
+                    ):
+                        raise FunctionToolError(
+                            "A Runtime image could not be read. "
+                            "Check the path and access or attach the image."
+                        ) from None
+
+                self._edit_image_reader = read_edit_image
             file_tools.extend(
                 [
                     make_import_file_tool(
@@ -1604,6 +1674,10 @@ class RuntimeToolkit(AgentsAppendixMixin, Toolkit[ShellToolkitConfig]):
             make_run_tool_to_file_tool(binding=binding, runtime=context),
             RuntimeCapability.RUNTIME_TRANSFER,
         )
+
+    def image_edit_runtime_reader(self) -> RuntimeImageReferenceReader | None:
+        """Expose the current Runtime Toolkit's verified image reader."""
+        return self._edit_image_reader
 
     async def get_static_prompt(self, context: TurnContext) -> str:
         """Return static runtime/files prompt for the current run."""

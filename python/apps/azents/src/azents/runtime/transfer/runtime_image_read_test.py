@@ -1,6 +1,7 @@
 """Tests for trusted Runtime image transfer materialization."""
 
 import datetime
+import hashlib
 from dataclasses import dataclass, field
 from unittest.mock import AsyncMock
 
@@ -46,6 +47,7 @@ class _Transfer:
     """Drive feature callbacks with one verified opaque object."""
 
     error: RuntimeToServerTransferError | None = None
+    digest: str = "a" * 64
     requests: list[RuntimeToServerTransferRequest] = field(default_factory=list)
 
     async def transfer(self, request: RuntimeToServerTransferRequest) -> None:
@@ -68,7 +70,7 @@ class _Transfer:
                 publication_id=request.publication_id,
                 object_handle=CoordinatorOpaqueObjectHandle("opaque-image"),
                 size=4,
-                sha256="a" * 64,
+                sha256=self.digest,
             )
         )
 
@@ -172,6 +174,28 @@ async def test_materializes_verified_object_as_model_file() -> None:
     assert transfer.requests[0].resource_class == "read_image"
     assert transfer.requests[0].expected_size == 4
     assert transfer.requests[0].operation_id == transfer.requests[0].publication_id
+
+
+@pytest.mark.asyncio
+async def test_reads_verified_original_without_creating_model_file() -> None:
+    transfer = _Transfer(digest=hashlib.sha256(b"data").hexdigest())
+    s3 = AsyncMock()
+    s3.download_exact_bytes.return_value = b"data"
+    model_files = AsyncMock()
+    service = _service(transfer, _Resolver(), s3, model_files)
+    with pytest.raises(RuntimeImageReadError, match="byte limit"):
+        await service.read_original(_request(), maximum_size=3)
+    assert transfer.requests == []
+    assert await service.read_original(_request(), maximum_size=4) == b"data"
+    assert transfer.requests[0].provider_maximum_size == 4
+    s3.download_exact_bytes.assert_awaited_once_with(
+        identity=S3ObjectIdentity(bucket="runtime-transfer", key="opaque-image"),
+        expected_size=4,
+    )
+    model_files.create.assert_not_awaited()
+    s3.download_exact_bytes.return_value = b"fake"
+    with pytest.raises(RuntimeImageReadError, match="unavailable"):
+        await service.read_original(_request(), maximum_size=4)
 
 
 @pytest.mark.asyncio

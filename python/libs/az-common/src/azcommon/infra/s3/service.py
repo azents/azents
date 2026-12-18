@@ -391,6 +391,34 @@ class S3Service:
         finally:
             body.close()
 
+    async def download_exact_bytes(
+        self, *, identity: S3ObjectIdentity, expected_size: int
+    ) -> bytes | None:
+        """Read only a caller-bounded object with the expected byte length."""
+        if expected_size < 1:
+            return None
+        try:
+            response = await self.s3_client.get_object(
+                Bucket=identity.bucket, Key=identity.key
+            )
+        except BotoClientError as exc:
+            if _is_not_found_error(exc):
+                return None
+            raise
+        body = response["Body"]
+        try:
+            if response.get("ContentLength") != expected_size:
+                return None
+            data = bytearray()
+            while len(data) <= expected_size:
+                chunk = await body.read(min(64 * 1024, expected_size + 1 - len(data)))
+                if not chunk:
+                    return bytes(data) if len(data) == expected_size else None
+                data.extend(chunk)
+            return None
+        finally:
+            body.close()
+
     async def head(self, identity: S3ObjectIdentity) -> S3ObjectMetadata | None:
         """Read object metadata without downloading its body.
 

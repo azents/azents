@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import hashlib
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -126,13 +127,39 @@ class RuntimeImageReadService:
 
     async def read(self, request: RuntimeImageReadRequest) -> ModelFile:
         """Transfer and normalize one Runtime image."""
-        operation_id = f"read-image-{uuid7().hex}"
         callback = _ModelFileCallback(
             resolver=self.resolver,
             s3_service=self.s3_service,
             model_file_service=self.model_file_service,
             request=request,
         )
+        await self._transfer(request, callback, self.product_maximum_size)
+        if callback.model_file is None:
+            raise RuntimeImageReadError(
+                "Runtime image transfer completed without model input"
+            )
+        return callback.model_file
+
+    async def read_original(
+        self, request: RuntimeImageReadRequest, *, maximum_size: int
+    ) -> bytes:
+        """Read verified transfer bytes without publishing or normalizing them."""
+        maximum = min(maximum_size, self.product_maximum_size)
+        if not 0 < request.expected_size <= maximum:
+            raise RuntimeImageReadError("Runtime image exceeds the input byte limit")
+        callback = _OriginalImageCallback(self.resolver, self.s3_service)
+        await self._transfer(request, callback, maximum)
+        if callback.body is None:
+            raise RuntimeImageReadError("Runtime image transfer returned no bytes")
+        return callback.body
+
+    async def _transfer(
+        self,
+        request: RuntimeImageReadRequest,
+        callback: RuntimeToServerPublicationCallback,
+        maximum_size: int,
+    ) -> None:
+        operation_id = f"read-image-{uuid7().hex}"
         try:
             await self.transfer_service.transfer(
                 RuntimeToServerTransferRequest(
@@ -143,8 +170,8 @@ class RuntimeImageReadService:
                     runtime_path=request.runtime_path,
                     expected_size=request.expected_size,
                     expected_sha256=None,
-                    product_maximum_size=self.product_maximum_size,
-                    provider_maximum_size=self.product_maximum_size,
+                    product_maximum_size=maximum_size,
+                    provider_maximum_size=maximum_size,
                     deadline_at=datetime.datetime.now(datetime.UTC) + self.deadline,
                     resource_class="read_image",
                     publication_id=operation_id,
@@ -153,11 +180,24 @@ class RuntimeImageReadService:
             )
         except RuntimeToServerTransferError as exc:
             raise RuntimeImageReadError(str(exc)) from exc
-        if callback.model_file is None:
-            raise RuntimeImageReadError(
-                "Runtime image transfer completed without model input"
-            )
-        return callback.model_file
+
+
+@dataclass
+class _OriginalImageCallback:
+    """Consume only the bytes of a verified temporary Runtime object."""
+
+    resolver: OpaqueTransferObjectResolver
+    s3_service: S3Service
+    body: bytes | None = None
+
+    async def publish(self, upload: VerifiedRuntimeUpload) -> None:
+        source = self.resolver.resolve(upload.object_handle.value)
+        body = await self.s3_service.download_exact_bytes(
+            identity=source, expected_size=upload.size
+        )
+        if body is None or hashlib.sha256(body).hexdigest() != upload.sha256:
+            raise RuntimeImageReadError("Verified Runtime image is unavailable")
+        self.body = body
 
 
 def _model_file_error(error: ModelFileCreateError) -> str:

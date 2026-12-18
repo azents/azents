@@ -281,6 +281,23 @@ Active transcript FilePart referencing deleted or missing ModelFile is rewritten
 
 When `spawn_agent` forks parent model-visible context into a child session, FileParts are degraded to bounded text placeholders before appending the selected events to the child transcript. Forking does not copy blobs, does not create child ModelFiles, and does not share ModelFile rows through subagent tree context. If the child needs bytes, the parent must hand off a runtime path, exchange/artifact URI workflow, or another explicit transfer outside automatic context fork.
 
+### Image edit reference inputs
+
+An explicit Exchange or Artifact URI selects the exact available managed file
+under the calling Session/Run's existing authority and needs no Runtime. Neither
+external URLs nor signed download URLs are accepted. An absolute Runtime path
+needs the current Runtime Toolkit's transfer and filesystem authority and is
+read through a verified temporary upload without creating a ModelFile or
+attachment for the edit input. A recent image occurrence uses its authorized
+original if the link is known, or its ModelFile when the occurrence has only a
+model copy. An inaccessible linked original fails rather than silently using its
+normalized copy. The origin is not overwritten.
+
+The edit consumes decoded still PNG, JPEG, or WebP images with a 20 MiB
+per-image and 40 MiB aggregate input limit and a 40-million-pixel per-image
+limit. Input bodies are transient and do not appear in durable tool results.
+See the [agent loop](agent-execution-loop.md) for selectors and dispatch.
+
 ### Generated image materialization
 
 A Brave image-search call can materialize multiple selected thumbnails in one

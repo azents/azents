@@ -480,6 +480,8 @@ class ProviderOutputMaterializer:
             "source_kind": source_kind,
             "source_tool_name": pending.tool_name,
             "source_call_id": pending.call_id,
+            "source_attachment_id": exchange_id,
+            "source_attachment_uri": f"exchange://{exchange_key}",
             "source_media_type": pending.media_type,
             "source_sha256": pending.sha256,
         }

@@ -370,6 +370,7 @@ class OpenAIResponsesLowerer:
         model: str,
         native_replay_context: str | None,
         system_prompt: str | None = None,
+        observe_event_input: Callable[[bool], None] | None = None,
     ) -> OpenAIResponsesRequest:
         """Convert an Event transcript without retaining endpoint credentials."""
         native = self._lowerer.lower(
@@ -377,6 +378,7 @@ class OpenAIResponsesLowerer:
             model=model,
             native_replay_context=native_replay_context,
             system_prompt=system_prompt,
+            observe_event_input=observe_event_input,
         )
         return self._from_native(native)
 

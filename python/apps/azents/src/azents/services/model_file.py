@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from io import BytesIO
 from typing import Annotated, Literal
 
-from azcommon.infra.s3.service import S3Service
+from azcommon.infra.s3.service import S3ObjectIdentity, S3Service
 from azcommon.result import Failure, Result, Success
 from azcommon.types import JSONValue
 from azcommon.uuid import uuid7
@@ -255,6 +255,7 @@ class ModelFileService:
         *,
         model_file_id: str,
         authority: SessionResourceAuthority,
+        maximum_size: int | None = None,
     ) -> Result[ModelFileDownload, ModelFileResolveError]:
         """Fetch a same-session ModelFile under canonical Session/Run authority."""
         repository_authority = _repository_authority(authority)
@@ -264,7 +265,9 @@ class ModelFileService:
                 model_file_id=model_file_id,
             )
         )
-        downloaded = await self._download_resolved_model_file(model_file_result)
+        downloaded = await self._download_resolved_model_file(
+            model_file_result, maximum_size=maximum_size
+        )
         if isinstance(downloaded, Failure):
             return downloaded
         if not await self.operation_repository.validate_authority(repository_authority):
@@ -277,6 +280,8 @@ class ModelFileService:
             ModelFile,
             ModelFileNotFound | ModelFileAccessDenied,
         ],
+        *,
+        maximum_size: int | None = None,
     ) -> Result[ModelFileDownload, ModelFileResolveError]:
         """Download ModelFile blob already verified for namespace/permission."""
         if isinstance(model_file_result, Failure):
@@ -284,13 +289,45 @@ class ModelFileService:
         model_file = model_file_result.value
         if model_file.status != ModelFileStatus.AVAILABLE:
             return Failure(ModelFileUnavailable())
-        body = await self.s3_service.download_bytes(
-            bucket=require_workspace_s3_bucket(self.config.workspace_s3),
-            key=model_file.storage_key,
-        )
+        bucket = require_workspace_s3_bucket(self.config.workspace_s3)
+        if maximum_size is not None:
+            if not 0 < model_file.size_bytes <= maximum_size:
+                return Failure(ModelFileUnavailable())
+            body = await self.s3_service.download_exact_bytes(
+                identity=S3ObjectIdentity(bucket=bucket, key=model_file.storage_key),
+                expected_size=model_file.size_bytes,
+            )
+            if (
+                body is not None
+                and hashlib.sha256(body).hexdigest() != model_file.sha256
+            ):
+                return Failure(ModelFileUnavailable())
+        else:
+            body = await self.s3_service.download_bytes(
+                bucket=bucket,
+                key=model_file.storage_key,
+            )
         if body is None:
             return Failure(ModelFileUnavailable())
         return Success(ModelFileDownload(model_file=model_file, body=body))
+
+    async def validate_image_edit_source(
+        self, *, authority: SessionResourceAuthority, source: ModelFile
+    ) -> bool:
+        """Recheck a loaded model image's identity and availability."""
+        current = _map_metadata_result(
+            await self.operation_repository.load_for_authority(
+                authority=_repository_authority(authority),
+                model_file_id=source.id,
+            )
+        )
+        return (
+            isinstance(current, Success)
+            and current.value.status == ModelFileStatus.AVAILABLE
+            and current.value.sha256 == source.sha256
+            and current.value.storage_key == source.storage_key
+            and current.value.size_bytes == source.size_bytes
+        )
 
     async def validate_resource_authority(
         self,

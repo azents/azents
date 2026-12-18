@@ -14,6 +14,8 @@ from base64 import b64encode, urlsafe_b64encode
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
+from email import policy
+from email.parser import BytesParser
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -34,6 +36,8 @@ _EXPLICIT_IMAGE_PROMPT = "Provider image generation explicit pin handoff"
 _FOLLOW_UP_PROMPT = "Provider image generation follow-up"
 _OPENAI_IMAGE_PROMPT = "A deterministic OpenAI image"
 _OPENAI_IMAGE_CALL_ID = "call_openai_image_generation"
+_OPENAI_IMAGE_EDIT_PROMPT = "Edit the previously generated image"
+_OPENAI_IMAGE_EDIT_CALL_ID = "call_openai_image_edit"
 WATCHDOG_IDLE_PREFIX_PROMPT = "Watchdog idle after prefix then recover"
 WATCHDOG_IDLE_PREFIX = "FAILED_IDLE_PREFIX_MUST_DISAPPEAR"
 WATCHDOG_IDLE_PREFIX_RECOVERY = "WATCHDOG_IDLE_PREFIX_RECOVERED"
@@ -2663,6 +2667,9 @@ class _Handler(BaseHTTPRequestHandler):
         if self.path == "/v1/images/generations":
             self._write_image_api_response(body)
             return
+        if self.path == "/v1/images/edits":
+            self._write_image_edit_response(body)
+            return
         if self.path == "/oauth2/token":
             self._write_xai_oauth_token_response(body)
             return
@@ -3366,6 +3373,24 @@ class _Handler(BaseHTTPRequestHandler):
                 "PROVIDER_IMAGE_GENERATION_FOLLOW_UP_COMPLETED",
                 response_id="resp_openai_client_image_follow_up",
             )
+            return
+        if self.path == "/v1/responses" and user_text == _OPENAI_IMAGE_EDIT_PROMPT:
+            if has_current_tool_output(request, _OPENAI_IMAGE_EDIT_CALL_ID):
+                self._write_text_response(
+                    request,
+                    "OPENAI_CLIENT_IMAGE_EDIT_COMPLETED",
+                    response_id="resp_openai_client_image_edit_completed",
+                )
+            else:
+                self._write_function_call_response(
+                    request,
+                    call_id=_OPENAI_IMAGE_EDIT_CALL_ID,
+                    name="image_generation",
+                    arguments={
+                        "prompt": _OPENAI_IMAGE_EDIT_PROMPT,
+                        "num_last_images_to_include": 1,
+                    },
+                )
             return
         if (
             self.path == "/v1/responses"
@@ -5295,6 +5320,39 @@ class _Handler(BaseHTTPRequestHandler):
             )
             return
         self._write_xai_imagine_response(body)
+
+    def _write_image_edit_response(self, body: bytes) -> None:
+        """Verify the exact original image reached the multipart edit operation."""
+        prefix = f"Content-Type: {self.headers.get('Content-Type', '')}\r\n\r\n"
+        message = BytesParser(policy=policy.default).parsebytes(prefix.encode() + body)
+        fields: dict[str, list[bytes]] = {}
+        for part in message.iter_parts():
+            name = part.get_param("name", header="Content-Disposition")
+            value = part.get_payload(decode=True)
+            if isinstance(name, str) and isinstance(value, bytes):
+                fields.setdefault(name, []).append(value)
+        expected = _IMAGE_PATH.read_bytes()
+        images = fields.get("image[]") or fields.get("image")
+        if (
+            images != [expected]
+            or fields.get("prompt") != [_OPENAI_IMAGE_EDIT_PROMPT.encode()]
+            or fields.get("model") != [b"gpt-image-2"]
+        ):
+            self._write_json(
+                400, {"error": {"message": "Expected original edit image."}}
+            )
+            return
+        with _State.lock:
+            _State.openai_image_requests.append(
+                {
+                    "model": "gpt-image-2",
+                    "operation": "edit",
+                    "input_sha256": sha256(expected).hexdigest(),
+                }
+            )
+        self._write_json(
+            200, {"created": 1, "data": [{"b64_json": b64encode(expected).decode()}]}
+        )
 
     def _write_xai_imagine_response(self, body: bytes) -> None:
         """Return deterministic Imagine output and bounded auth failures."""

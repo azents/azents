@@ -547,7 +547,28 @@ For xAI image generation, the auto-bound unprefixed `image_generation` client to
 
 xAI API-key execution uses the selected integration key. xAI OAuth execution starts with the proactively refreshed selected integration token. The first Imagine `401` forces one refresh through the existing persistence service and retries once with the new token; a second `401` returns reconnect-required failure. API-key `401`, `403`, `429`, malformed/oversized output, and exhausted transport failures become sanitized client tool failures. Other non-success Imagine responses remain failed tool results and retain structured `http_failure` status metadata plus the provider-authored scalar `error.message`, `error`, `message`, or `detail` when available. The reason is bounded, credential-redacted, and excludes the raw response body. Cancellation propagates immediately. Successful bytes enter the normal generated-file admission path, so the durable `client_tool_result.output` contains an available `AttachmentOutputPart` plus a ModelFile-backed `FileOutputPart` and never contains Base64, credentials, or a parallel top-level attachments field.
 
-For OpenAI API-key and ChatGPT OAuth, the auto-bound `image_generation` client function receives only a prompt of at most 32,000 characters. The server selects `gpt-image-2` for the maintained default, or the validated explicit OpenAI API-key image model, and uses the official SDK Images generation operation with the selected integration's credential, endpoint, and account headers. Each call generates one image. Credentials and configured image model never appear in the model-visible schema or arguments. The provider's Base64 result remains transient and follows the same generated-file admission path as xAI; missing, malformed, or oversized data fails without persisting image bytes. ChatGPT OAuth performs one forced persisted-token refresh and retries after the first image 401, updating the current Run's credential for later model calls; a second 401 requires reconnect. SDK authentication, permission, rate-limit, network, and status failures yield sanitized client-tool errors and no provider-hosted image fallback.
+For OpenAI API-key and ChatGPT OAuth, the auto-bound `image_generation` client
+function accepts a prompt of at most 32,000 characters and two alternate image
+selectors. A nonempty `referenced_images` list accepts up to five ordered
+`exchange://` or `artifact://` references or absolute Runtime file paths.
+`num_last_images_to_include` selects the last one to five eligible rich-image
+occurrences from the originating model call's effective input, in chronological
+order. The prepared call binds at most five image identities, not their bytes.
+Neither later messages nor an expanded history search can change that list.
+The selectors cannot be combined. Without a selection the tool generates;
+with a valid selection it sends actual image files to the SDK edit operation.
+
+[Authorized source resolution](file-exchange-storage.md#image-edit-reference-inputs)
+completes before edit dispatch. A source failure never degrades to text-only
+generation or substitutes an older image. Both paths return one image using the
+selected integration's credential, endpoint, and account headers and use
+`gpt-image-2` or the validated explicit OpenAI API-key image model. The SDK edit
+operation uses multipart on both credential routes with no format fallback.
+Credentials and the configured model are not model-visible tool arguments.
+Provider output bytes stay transient until the shared generated-file admission.
+ChatGPT OAuth retains one forced persisted-token refresh and retry after the
+first image 401; a second 401 requires reconnect. Other SDK failures yield
+sanitized client-tool errors and no provider-hosted image fallback.
 
 Provider-hosted tool output is normalized through the recognized Responses item registry as one
 `provider_tool_call` per provider-native item. It does not enter the client tool execution loop or by
