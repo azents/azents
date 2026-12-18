@@ -11,11 +11,18 @@ from openai import AsyncOpenAI
 from PIL import Image
 
 from azents.core.openai_client_config import OpenAIResponsesClientConfig
+from azents.engine.events.types import (
+    ClientToolCallPayload,
+    NativeArtifact,
+    build_native_compat_key,
+)
 from azents.engine.run.types import FunctionToolError, FunctionToolResult
+from azents.engine.tools.image_edit_references import PreparedImageUploads
 from azents.engine.tools.openai_image_generation import (
     OPENAI_IMAGE_DEFAULT_MODEL,
     OpenAIImageGenerationExecutor,
     openai_images_client_factory,
+    sanitize_image_tool_call,
 )
 
 
@@ -92,6 +99,121 @@ async def test_generate_one_image_via_selected_endpoint_without_durable_base64(
 
 
 @pytest.mark.parametrize(
+    "base_url",
+    ["https://api.openai.com/v1", "https://chatgpt.com/backend-api/codex"],
+)
+async def test_edit_uploads_references_in_order(base_url: str) -> None:
+    image = _image()
+    calls: list[str] = []
+
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        calls.append(str(request.url))
+        assert request.headers["content-type"].startswith("multipart/form-data;")
+        assert request.content.index(b"first.png") < request.content.index(
+            b"second.png"
+        )
+        assert request.content.count(image) == 2
+        return httpx2.Response(
+            200,
+            json={
+                "created": 1,
+                "data": [{"b64_json": base64.b64encode(image).decode()}],
+            },
+        )
+
+    async def load(paths: list[str], count: int | None) -> PreparedImageUploads:
+        assert paths == ["exchange://target", "/workspace/reference.png"]
+        assert count is None
+        return PreparedImageUploads(
+            [("first.png", image, "image/png"), ("second.png", image, "image/png")], ()
+        )
+
+    tool = OpenAIImageGenerationExecutor(
+        model_identifier=OPENAI_IMAGE_DEFAULT_MODEL,
+        client_factory=_factory(httpx2.MockTransport(respond), base_url=base_url),
+        refresh_credential=None,
+        load_references=load,
+    ).make_tool()
+    result = await tool.handler(
+        json.dumps(
+            {
+                "prompt": "Edit the first image",
+                "referenced_images": ["exchange://target", "/workspace/reference.png"],
+            }
+        )
+    )
+    assert calls == [f"{base_url}/images/edits"]
+    assert isinstance(result, FunctionToolResult)
+    assert result.generated_files and result.generated_files[0].body == image
+
+
+@pytest.mark.parametrize(
+    "selection",
+    [
+        {"referenced_images": ["/target.png"], "num_last_images_to_include": 1},
+        {"num_last_images_to_include": 0},
+        {"num_last_images_to_include": True},
+        {"referenced_images": ["/target.png"] * 6},
+    ],
+)
+async def test_invalid_selection_never_dispatches(selection: dict[str, object]) -> None:
+    def unexpected_client() -> AsyncOpenAI:
+        pytest.fail("An invalid selection must not dispatch")
+
+    tool = OpenAIImageGenerationExecutor(
+        model_identifier=OPENAI_IMAGE_DEFAULT_MODEL,
+        client_factory=unexpected_client,
+        refresh_credential=None,
+    ).make_tool()
+    with pytest.raises(FunctionToolError):
+        await tool.handler(json.dumps({"prompt": "Edit", **selection}))
+
+
+@pytest.mark.parametrize(
+    "reference", ["data:image/png;base64,test", "https://x.test/p?signature=test"]
+)
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_invalid_reference_does_not_enter_durable_call(
+    reference: str, wrapped: bool
+) -> None:
+    arguments = json.dumps({"prompt": "Edit", "referenced_images": [reference]})
+    if wrapped:
+        arguments = json.dumps(
+            {
+                "tool_name": "image_generation",
+                "arguments": arguments,
+                "directory": "/workspace/outputs",
+            }
+        )
+    name = "run_tool_to_file" if wrapped else "image_generation"
+    call = ClientToolCallPayload(
+        call_id="call-test",
+        name=name,
+        arguments=arguments,
+        wire_dialect="json_function",
+        native_artifact=NativeArtifact(
+            compat_key=build_native_compat_key(
+                adapter="openai",
+                native_format="responses",
+                provider="openai",
+                model="test",
+                schema_version="test",
+            ),
+            adapter="openai",
+            native_format="responses",
+            provider="openai",
+            model="test",
+            schema_version="test",
+            item={"type": "function_call", "name": name, "arguments": arguments},
+        ),
+    )
+    sanitized = sanitize_image_tool_call(call)
+    assert reference not in sanitized.model_dump_json()
+    assert sanitized.native_artifact.item["arguments"] == sanitized.arguments
+    assert "[invalid reference]" in sanitized.arguments
+
+
+@pytest.mark.parametrize(
     ("status_code", "message"),
     [
         (401, "valid integration credential"),
@@ -155,7 +277,11 @@ async def test_tool_schema_hides_credentials_and_rejects_oversized_prompt() -> N
     assert tool.spec.input_schema["type"] == "object"
     properties = tool.spec.input_schema["properties"]
     assert isinstance(properties, dict)
-    assert set(properties) == {"prompt"}
+    assert set(properties) == {
+        "prompt",
+        "referenced_images",
+        "num_last_images_to_include",
+    }
     assert "private-credential" not in json.dumps(tool.spec.input_schema)
     assert OPENAI_IMAGE_DEFAULT_MODEL not in json.dumps(tool.spec.input_schema)
     with pytest.raises(FunctionToolError, match="at most 32000 characters"):

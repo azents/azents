@@ -53,6 +53,7 @@ _PROMPT = "Provider image generation handoff"
 _EXPLICIT_IMAGE_PROMPT = "Provider image generation explicit pin handoff"
 _FOLLOW_UP_PROMPT = "Provider image generation follow-up"
 _FOLLOW_UP_RESPONSE = "PROVIDER_IMAGE_GENERATION_FOLLOW_UP_COMPLETED"
+_EDIT_PROMPT = "Edit the previously generated image"
 _PROXY_JOURNAL_PATH = "/v1/_image_generation_requests"
 _IMAGE_API_JOURNAL_PATH = "/v1/_openai_images_requests"
 _IMAGE_PATH = (
@@ -666,4 +667,40 @@ class TestProviderImageGeneration:
                 ]
             )
             == 1
+        )
+
+        _submit(
+            server_url=azents_public_server_url,
+            token=token,
+            agent_id=agent_id,
+            session_id=session_id,
+            message=_EDIT_PROMPT,
+            reasoning_effort="high",
+        )
+        _wait_for_history(
+            server_url=azents_public_server_url,
+            token=token,
+            session_id=session_id,
+            predicate=lambda event: (
+                _assistant_content(event) == "OPENAI_CLIENT_IMAGE_EDIT_COMPLETED"
+            ),
+        )
+        image_requests = _image_api_journal(openai_proxy_url)
+        assert len(image_requests) == 2
+        edit = image_requests[-1].model_dump(mode="json", exclude_unset=True)
+        assert edit == {
+            "model": "gpt-image-2",
+            "operation": "edit",
+            "input_sha256": _IMAGE_SHA256,
+        }
+        edited_history = list_history(
+            server_url=azents_public_server_url, token=token, session_id=session_id
+        )
+        assert "data:image" not in json.dumps(edited_history)
+        assert (
+            sum(
+                _client_result([event]) is not None
+                for event in history_events(edited_history)
+            )
+            == 2
         )

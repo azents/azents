@@ -118,6 +118,7 @@ from azents.engine.run.provider_failure import (
     UnclassifiedModelProviderError,
 )
 from azents.engine.run.types import BuiltinToolSpec
+from azents.engine.tools.image_edit_references import RecentImageCapture
 from azents.services.model_listing.data import NormalizedModelCandidate
 from azents.services.model_listing.providers import (
     _candidate_from_chatgpt_model,
@@ -2635,6 +2636,50 @@ async def test_official_sdk_preserves_final_declared_effort_wire(
         await adapter.close()
     assert len(events) == 1
     assert captured_body["reasoning"] == {"effort": effort.value}
+
+
+def test_recent_image_view_excludes_orphaned_tool_output() -> None:
+    user_image = FileOutputPart(
+        model_file_id="visible", media_type="image/jpeg", kind="image"
+    )
+    user_event = _event().model_copy(
+        update={
+            "payload": UserMessagePayload(sender_user_id=None, content=[user_image])
+        }
+    )
+    orphan = _event().model_copy(
+        update={
+            "kind": EventKind.CLIENT_TOOL_RESULT,
+            "payload": ClientToolResultPayload(
+                call_id="orphan",
+                name="read_image",
+                status="completed",
+                wire_dialect="json_function",
+                output=[user_image.model_copy(update={"model_file_id": "pruned"})],
+            ),
+        }
+    )
+    capture = RecentImageCapture(_StaticModelFileResolver(), [user_event, orphan])
+    lowerer = OpenAIResponsesLowerer(
+        provider="openai",
+        provider_id=LLMProvider.OPENAI,
+        model="gpt-5.1",
+        top_k=None,
+        supported_execution_options=[],
+        enabled_execution_options=[],
+        model_capabilities=ModelCapabilities.model_validate(
+            {"modalities": {"input": ["text", "image"]}}
+        ),
+        model_file_resolver=capture,
+    )
+    prepared = lowerer.lower(
+        [user_event, orphan],
+        model="gpt-5.1",
+        native_replay_context=None,
+        observe_event_input=capture.finish_event,
+    )
+    assert all(item.get("call_id") != "orphan" for item in prepared.input)
+    assert [reference.model_file_id for reference in capture.seal()] == ["visible"]
 
 
 async def test_official_sdk_wire_request_sanitizes_unstored_generated_image() -> None:

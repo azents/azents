@@ -5,7 +5,7 @@ import hashlib
 import json
 import logging
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import ClassVar
 
 from openai.types.responses.response_includable import ResponseIncludable
@@ -359,6 +359,7 @@ class ResponsesRequestLowerer:
         model: str,
         native_replay_context: str | None,
         system_prompt: str | None = None,
+        observe_event_input: Callable[[bool], None] | None = None,
     ) -> NativeModelRequest:
         """Convert Event transcript to a provider-native Responses request."""
         return self._lower_request(
@@ -368,6 +369,7 @@ class ResponsesRequestLowerer:
             system_prompt=system_prompt,
             kwargs=self._lower_model_kwargs(),
             replay_custom_history=False,
+            observe_event_input=observe_event_input,
         )
 
     def _lower_request(
@@ -379,6 +381,7 @@ class ResponsesRequestLowerer:
         system_prompt: str | None,
         kwargs: dict[str, object],
         replay_custom_history: bool,
+        observe_event_input: Callable[[bool], None] | None = None,
     ) -> NativeModelRequest:
         """Lower canonical history using the final output mode's support context."""
         if model != self.model:
@@ -424,6 +427,7 @@ class ResponsesRequestLowerer:
 
         replayable_plaintext_custom_call_ids: set[str] = set()
         seen_external_batch_ids: set[str] = set()
+        prior_tool_calls: dict[str, str] = {}
         index = 0
         while index < len(transcript):
             event = transcript[index]
@@ -460,8 +464,11 @@ class ResponsesRequestLowerer:
                 retain_response_item_ids=kwargs.get("store") is not False,
             )
             if native_items is not None:
-                input_items.extend(native_items)
-                if _replays_plaintext_custom_call(event, native_items):
+                admitted = _drop_orphan_tool_outputs(native_items, prior_tool_calls)
+                input_items.extend(admitted)
+                if observe_event_input is not None:
+                    observe_event_input(bool(admitted))
+                if _replays_plaintext_custom_call(event, admitted):
                     payload = event.payload
                     assert isinstance(payload, ClientToolCallPayload)
                     replayable_plaintext_custom_call_ids.add(payload.call_id)
@@ -473,7 +480,12 @@ class ResponsesRequestLowerer:
                 replayable_plaintext_custom_call_ids=replayable_plaintext_custom_call_ids,
                 replay_custom_history=replay_custom_history,
             )
-            if lowered is not None:
+            retained = lowered is not None and _retain_tool_item(
+                lowered, prior_tool_calls
+            )
+            if observe_event_input is not None:
+                observe_event_input(retained)
+            if lowered is not None and retained:
                 input_items.append(lowered)
                 if _lowers_plaintext_custom_call(event, lowered):
                     payload = event.payload
@@ -487,7 +499,6 @@ class ResponsesRequestLowerer:
             # continuity, but omit every item id consistently so prompt cache keys
             # remain stable across turns.
             input_items = _omit_response_item_ids_for_unstored_request(input_items)
-        input_items = _drop_orphan_tool_outputs(input_items)
         prompt_cache_inputs = _apply_provider_prompt_cache_hints(
             input_items,
             tools,
@@ -1195,32 +1206,27 @@ def _hosted_tool_target(
 
 def _drop_orphan_tool_outputs(
     input_items: Sequence[dict[str, object]],
+    prior_tool_calls: dict[str, str],
 ) -> list[dict[str, object]]:
     """Remove client-tool outputs without a matching-dialect prior call."""
-    calls_by_id: dict[str, str] = {}
-    filtered: list[dict[str, object]] = []
-    for item in input_items:
-        item_type = item.get("type")
-        call_id = item.get("call_id")
-        if not isinstance(item_type, str):
-            filtered.append(item)
-            continue
-        if item_type in {"function_call", "custom_tool_call"} and isinstance(
-            call_id, str
-        ):
-            calls_by_id[call_id] = item_type
-            filtered.append(item)
-            continue
-        expected_call_type = {
-            "function_call_output": "function_call",
-            "custom_tool_call_output": "custom_tool_call",
-        }.get(item_type)
-        if expected_call_type is not None and isinstance(call_id, str):
-            if calls_by_id.get(call_id) == expected_call_type:
-                filtered.append(item)
-            continue
-        filtered.append(item)
-    return filtered
+    return [item for item in input_items if _retain_tool_item(item, prior_tool_calls)]
+
+
+def _retain_tool_item(
+    item: dict[str, object], prior_tool_calls: dict[str, str]
+) -> bool:
+    """Admit a tool item only when its matching-dialect call is already visible."""
+    item_type, call_id = item.get("type"), item.get("call_id")
+    if not isinstance(item_type, str) or not isinstance(call_id, str):
+        return True
+    if item_type in {"function_call", "custom_tool_call"}:
+        prior_tool_calls[call_id] = item_type
+        return True
+    expected = {
+        "function_call_output": "function_call",
+        "custom_tool_call_output": "custom_tool_call",
+    }.get(item_type)
+    return expected is None or prior_tool_calls.get(call_id) == expected
 
 
 def _lower_image_generation_native_item(
