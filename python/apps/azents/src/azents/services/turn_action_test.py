@@ -1,5 +1,7 @@
 """TurnAction capability registry tests."""
 
+from unittest.mock import create_autospec
+
 import pytest
 from pydantic import ValidationError
 
@@ -10,6 +12,7 @@ from azents.core.skill_projection import (
     SkillProjectionSnapshot,
     SkillProjectionState,
 )
+from azents.core.vfs import IMAGEGEN_SKILL_URI
 from azents.engine.events.action_messages import (
     AgentCreateGitWorktreeAction,
     AgentRemoveGitWorktreeAction,
@@ -23,6 +26,10 @@ from azents.engine.events.action_messages import (
     TurnAction,
 )
 from azents.repos.skill_state_store import SkillStateStore
+from azents.repos.vfs_projection_operations import (
+    VfsProjectionOperationProtocol,
+    VfsRunSnapshot,
+)
 
 from .turn_action import (
     TurnActionAdmissionError,
@@ -31,6 +38,7 @@ from .turn_action import (
     TurnActionPreparationContext,
     TurnActionPreparationEffect,
 )
+from .vfs import ReleaseVfsCatalog, VfsProjectionService
 
 _PROFILE = RequestedInferenceProfile(
     model_target_label="default",
@@ -286,3 +294,71 @@ async def test_catalog_combines_static_and_projection_owned_definitions() -> Non
     assert definitions[1].policy.operation is True
     assert definitions[2].source_label == "project"
     assert definitions[2].relative_hint == ".claude/skills/review"
+
+
+@pytest.mark.asyncio
+async def test_model_only_imagegen_is_not_a_composer_action() -> None:
+    """Neither composer view nor exact action preparation can load imagegen."""
+    operations = create_autospec(VfsProjectionOperationProtocol, instance=True)
+    operations.list_effective_toolkits.return_value = ()
+    service = VfsProjectionService(
+        operations=operations,
+        toolkit_registry={},
+        catalog=ReleaseVfsCatalog(),
+        required_provider_sources={},
+    )
+    projection = await service.build_preview(
+        agent_id="agent-1", workspace_id="workspace-1"
+    )
+    assert projection.find(IMAGEGEN_SKILL_URI) is not None
+    operations.read_run.return_value = VfsRunSnapshot(
+        run_session_id="session-1",
+        agent_id="agent-1",
+        workspace_id="workspace-1",
+        projection=projection,
+    )
+    registry = TurnActionCapabilityRegistry(
+        skill_store=_SkillStore(), vfs_projection_service=service
+    )
+    ordinary_uri = "azents://skills/azents/skill-creator/SKILL.md"
+    for state, run_id in (
+        (AgentSessionRunState.IDLE, None),
+        (AgentSessionRunState.RUNNING, "run-1"),
+    ):
+        definitions = await registry.list_definitions(
+            TurnActionCatalogContext(
+                agent_id="agent-1",
+                session_id="session-1",
+                workspace_id="workspace-1",
+                run_state=state,
+                active_run_id=run_id,
+                goal_in_progress=False,
+            )
+        )
+        paths = {
+            definition.action.skill_path
+            for definition in definitions
+            if isinstance(definition.action, SkillAction)
+        }
+        assert IMAGEGEN_SKILL_URI not in paths
+        assert ordinary_uri in paths
+
+    context = TurnActionPreparationContext(
+        agent_id="agent-1",
+        session_id="session-1",
+        workspace_id="workspace-1",
+        active_run_id="run-1",
+        mailbox_item_id="mailbox-1",
+        content="",
+    )
+    denied = await registry.prepare(
+        action=SkillAction(skill_path=IMAGEGEN_SKILL_URI), context=context
+    )
+    assert denied.effect == TurnActionPreparationEffect.FAILED
+    assert denied.events == []
+
+    allowed = await registry.prepare(
+        action=SkillAction(skill_path=ordinary_uri), context=context
+    )
+    assert allowed.effect == TurnActionPreparationEffect.ELIGIBLE
+    assert len(allowed.events) == 1

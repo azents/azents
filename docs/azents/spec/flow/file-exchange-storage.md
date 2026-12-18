@@ -18,6 +18,7 @@ Exchange attachments, Artifacts, model input files and managed VFS transfer boun
 - [Periodic execution](periodic-execution.md)
 - [Workspaces and membership](../domain/workspace.md)
 - [Toolkits](../domain/toolkit.md)
+- [Instructions and Skills](../tools/instructions.md)
 
 ## Overview
 
@@ -131,7 +132,7 @@ not.
 
 ### Agent imports user or internal file
 
-`import_file` tool uses resolver registry by scheme. Supported schemes are `exchange://{object_key}`, `artifact://{storage_key}`, and canonical managed Skills `azents://` paths present in the current AgentRun projection. The live `azents://memory` mount has no transfer capability and is unavailable to `import_file`. URI is storage location, not entity reference. Do not put business logic that extracts entity id from URI string. Default destination is `/tmp/agent/imports/`, and default destination collisions are deduped with numeric suffix. If explicit destination already exists, fail by default and overwrite only when `overwrite=true`.
+`import_file` tool uses resolver registry by scheme. Supported schemes are `exchange://{object_key}`, `artifact://{storage_key}`, and importable managed Skills `azents://` paths present in the current AgentRun projection. The live `azents://memory` mount has no transfer capability and is unavailable to `import_file`. URI is storage location, not entity reference. Do not put business logic that extracts entity id from URI string. Default destination is `/tmp/agent/imports/`, and default destination collisions are deduped with numeric suffix. If explicit destination already exists, fail by default and overwrite only when `overwrite=true`.
 Sources larger than the shared 128 MiB general-file limit fail before admission, and
 the tool reports the size-limit rejection without presenting it as a destination-path
 failure.
@@ -169,7 +170,9 @@ the current run projection.
 The resolver verifies run, Agent, Session, and Workspace ownership, exact projection
 membership, Base64 decoding, decoded size, and content hash before incrementally staging
 the source into the same Server-to-Runtime transfer service. Generic `read`, `grep`,
-and `glob` can inspect managed URIs through the Runtime-independent VFS reader;
+and `glob` can inspect readable managed URIs through the Runtime-independent VFS
+reader. Model-only packages remain unavailable to generic file operations;
+see [Managed Skill VFS](../tools/instructions.md#managed-skill-vfs).
 Runtime mutation tools remain filesystem-only. The source entry remains in the retained AgentRun
 projection; only the copied Runtime path follows Runtime persistence rules, and a
 default `/tmp/agent/imports/` copy is temporary.

@@ -1,6 +1,7 @@
 ---
 title: "Built-in Image Generation Skill Design"
 created: 2026-12-19
+implemented: 2026-12-19
 tags: [architecture, engine, tools]
 document_role: primary
 document_type: design

@@ -1,6 +1,7 @@
 ---
 title: "Built-in Image Generation Skill Requirements"
 created: 2026-12-19
+implemented: 2026-12-19
 tags: [engine, tools]
 document_role: primary
 document_type: requirements
