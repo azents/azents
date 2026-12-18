@@ -562,6 +562,18 @@ class TestProviderImageGeneration:
         serialized_history = json.dumps(history, ensure_ascii=False, sort_keys=True)
         assert _IMAGE_BASE64 not in serialized_history
         assert "data:image" not in serialized_history
+        loaded = [
+            ToolResultObservation.model_validate(event.payload)
+            for raw in history_events(history)
+            if (event := HistoryEventObservation.model_validate(raw)).kind
+            == "client_tool_result"
+        ]
+        assert any(
+            result.name == "load_skill"
+            and result.status == "completed"
+            and "num_last_images_to_include" in result.model_dump_json()
+            for result in loaded
+        )
         results = [
             event
             for event in history_events(history)

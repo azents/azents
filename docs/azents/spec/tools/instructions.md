@@ -36,6 +36,17 @@ invocation. Chat activities categorize all three public names under the dedicate
 localized Browser group rather than Other.
 See the [Session Browser flow](../flow/session-browser.md).
 
+The global bundle also includes the `imagegen` Skill. Only a prepared foreground
+model call with image generation (a visible built-in client tool or an admitted
+provider-hosted capability) and the Skill Toolkit loader receives its discovery
+entry and can load it. Its instructions distinguish available generation and
+reference-editing controls by provider and use the existing file delivery paths.
+The Skill does not enable image generation or require a Runtime. Its content is
+retained in the Run projection; eligibility is recomputed per call. A prior
+successful load remains ordinary transcript history. The package is not a
+composer action and is excluded from the general Skill index and generic VFS
+read, grep, glob, and import.
+
 Azents-managed Skill packages use a read-only virtual filesystem distinct from the Agent Runtime filesystem. The first registered mount is `skills`, and every managed Skill entrypoint has the canonical form:
 
 ```text

@@ -36,6 +36,8 @@ _EXPLICIT_IMAGE_PROMPT = "Provider image generation explicit pin handoff"
 _FOLLOW_UP_PROMPT = "Provider image generation follow-up"
 _OPENAI_IMAGE_PROMPT = "A deterministic OpenAI image"
 _OPENAI_IMAGE_CALL_ID = "call_openai_image_generation"
+_IMAGEGEN_SKILL_CALL_ID = "call_openai_load_imagegen_skill"
+_IMAGEGEN_SKILL_URI = "azents://skills/azents/imagegen/SKILL.md"
 _OPENAI_IMAGE_EDIT_PROMPT = "Edit the previously generated image"
 _OPENAI_IMAGE_EDIT_CALL_ID = "call_openai_image_edit"
 WATCHDOG_IDLE_PREFIX_PROMPT = "Watchdog idle after prefix then recover"
@@ -3358,6 +3360,23 @@ class _Handler(BaseHTTPRequestHandler):
             if not _request_has_named_tool(request, "image_generation"):
                 self._write_json(
                     409, {"error": {"message": "image_generation tool is unavailable"}}
+                )
+                return
+            if user_text == _PROMPT and not has_current_tool_output(
+                request, _IMAGEGEN_SKILL_CALL_ID
+            ):
+                if not _request_has_named_tool(
+                    request, "load_skill"
+                ) or _IMAGEGEN_SKILL_URI not in (request.instructions or ""):
+                    self._write_json(
+                        409, {"error": {"message": "imagegen Skill is unavailable"}}
+                    )
+                    return
+                self._write_function_call_response(
+                    request,
+                    call_id=_IMAGEGEN_SKILL_CALL_ID,
+                    name="load_skill",
+                    arguments={"skill_path": _IMAGEGEN_SKILL_URI},
                 )
                 return
             self._write_function_call_response(

@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 VFS_SCHEMA_VERSION = 1
 AZENTS_VFS_SCHEME = "azents"
 AZENTS_VFS_SKILLS_MOUNT = "skills"
+IMAGEGEN_SKILL_URI = "azents://skills/azents/imagegen/SKILL.md"
 VFS_FILE_MAX_BYTES = 2 * 1024 * 1024
 VFS_PROJECTION_MAX_BYTES = 8 * 1024 * 1024
 
@@ -132,6 +133,11 @@ class VfsSourceSpec(BaseModel):
 def canonicalize_vfs_uri(uri: str) -> str:
     """Validate and return the canonical Azents VFS URI string."""
     return parse_vfs_exact_uri(uri).canonical
+
+
+def is_model_only_skill_uri(canonical_uri: str) -> bool:
+    """Keep the built-in imagegen package out of generic Skills access."""
+    return canonical_uri.startswith("azents://skills/azents/imagegen/")
 
 
 def parse_vfs_exact_uri(uri: str) -> VfsLocation:

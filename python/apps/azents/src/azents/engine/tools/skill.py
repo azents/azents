@@ -7,14 +7,14 @@ import json
 import logging
 import posixpath
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 from typing import Any, NamedTuple, Protocol, assert_never
 
 import frontmatter
 import yaml
 from azcommon.uuid import uuid7
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from azents.broker.broadcast import WebSocketBroadcastPublishError
 from azents.core.enums import AgentSessionRunState
@@ -48,10 +48,12 @@ from azents.core.tools import (
 )
 from azents.core.vfs import (
     AZENTS_VFS_SKILLS_MOUNT,
+    IMAGEGEN_SKILL_URI,
     VfsFileEntry,
     VfsProjection,
     VfsUriError,
     canonicalize_vfs_uri,
+    is_model_only_skill_uri,
 )
 from azents.engine.hooks.types import (
     RunEndHookContext,
@@ -62,7 +64,7 @@ from azents.engine.hooks.types import (
     TurnStartHookContext,
     TurnStartResult,
 )
-from azents.engine.run.types import FunctionTool, FunctionToolError
+from azents.engine.run.types import FunctionTool, FunctionToolError, FunctionToolResult
 from azents.engine.tooling.make_tool import make_tool
 from azents.engine.tools.runtime_io import (
     RuntimeFileListResult,
@@ -109,6 +111,28 @@ class LoadSkillInput(BaseModel):
             "Skills prompt."
         ),
     )
+
+
+@dataclass(frozen=True)
+class PreparedImagegenSkill:
+    """One authorized imagegen view bound to an individual model call."""
+
+    item: SkillProjectionItem
+    file: VfsResolvedFile
+
+    def bind_loader(self, loader: FunctionTool) -> FunctionTool:
+        """Serve the prepared entry without changing other loader behavior."""
+
+        async def load(arguments: str) -> str | FunctionToolResult:
+            try:
+                args = LoadSkillInput.model_validate_json(arguments)
+            except ValidationError:
+                return await loader.handler(arguments)
+            if args.skill_path != IMAGEGEN_SKILL_URI:
+                return await loader.handler(arguments)
+            return _loaded_managed_skill(self.item, self.file)
+
+        return replace(loader, handler=load)
 
 
 @dataclass(frozen=True)
@@ -673,6 +697,30 @@ class SkillToolkit(Toolkit[SkillToolkitConfig]):
         )
         return skill_items_from_vfs_projection(projection)
 
+    async def prepare_imagegen(
+        self, *, run_id: str, workspace_id: str
+    ) -> PreparedImagegenSkill | None:
+        """Prepare the exact retained package after image eligibility is known."""
+        if self.vfs_projection_service is None:
+            return None
+        projection = await self.vfs_projection_service.load_run_projection(
+            run_id=run_id,
+            agent_id=self._agent_id,
+            session_id=self._session_id,
+            workspace_id=workspace_id,
+        )
+        entry = projection.find(IMAGEGEN_SKILL_URI)
+        if entry is None:
+            return None
+        return PreparedImagegenSkill(
+            item=skill_item_from_vfs_entry(entry),
+            file=VfsResolvedFile(
+                projection_revision_id=projection.revision_id,
+                projection_hash=projection.projection_hash,
+                entry=entry,
+            ),
+        )
+
     async def _active_state_for_context(
         self, context: TurnContext
     ) -> SkillProjectionState:
@@ -799,7 +847,9 @@ def skill_items_from_vfs_projection(
     """Parse managed Skill entrypoints from one immutable VFS projection."""
     items: list[SkillProjectionItem] = []
     for entry in projection.entries:
-        if not _managed_skill_uri_parts(entry.canonical_uri):
+        if is_model_only_skill_uri(entry.canonical_uri) or not _managed_skill_uri_parts(
+            entry.canonical_uri
+        ):
             continue
         items.append(skill_item_from_vfs_entry(entry))
     return _sort_skill_items(items)
@@ -865,6 +915,10 @@ def make_load_skill_tool(
                 raise FunctionToolError("Managed Skill resolution is unavailable.")
             try:
                 canonical_uri = canonicalize_vfs_uri(args.skill_path)
+                if is_model_only_skill_uri(canonical_uri):
+                    raise FunctionToolError(
+                        "This Skill is not available for the current model call."
+                    )
                 resolved = await vfs_projection_service.resolve_file(
                     run_id=run_id,
                     agent_id=agent_id,
@@ -879,20 +933,7 @@ def make_load_skill_tool(
                 raise FunctionToolError(str(exc)) from None
             except VfsFileResolutionError as exc:
                 raise FunctionToolError(exc.message) from None
-            metadata = {
-                "name": item.name,
-                "slug": item.slug,
-                "skill_path": item.skill_path,
-                "source_kind": item.source_kind,
-                "source_label": item.source_label,
-                "relative_hint": item.relative_hint,
-                "projection_revision_id": resolved.projection_revision_id,
-                "projection_hash": resolved.projection_hash,
-                "source_id": resolved.entry.source_id,
-                "source_revision_id": resolved.entry.source_revision_id,
-                "content_hash": item.content_hash,
-            }
-            return _loaded_skill_output(item, metadata=metadata)
+            return _loaded_managed_skill(item, resolved)
 
         if not args.skill_path.startswith("/"):
             raise FunctionToolError(
@@ -1022,6 +1063,26 @@ async def load_skill_projection_for_actions(
                 *skill_items_from_vfs_projection(projection),
             ]
         }
+    )
+
+
+def _loaded_managed_skill(item: SkillProjectionItem, file: VfsResolvedFile) -> str:
+    """Render the normal managed Skill metadata and instructions."""
+    return _loaded_skill_output(
+        item,
+        metadata={
+            "name": item.name,
+            "slug": item.slug,
+            "skill_path": item.skill_path,
+            "source_kind": item.source_kind,
+            "source_label": item.source_label,
+            "relative_hint": item.relative_hint,
+            "projection_revision_id": file.projection_revision_id,
+            "projection_hash": file.projection_hash,
+            "source_id": file.entry.source_id,
+            "source_revision_id": file.entry.source_revision_id,
+            "content_hash": item.content_hash,
+        },
     )
 
 
