@@ -556,14 +556,19 @@ occurrences from the originating model call's effective input, in chronological
 order. The prepared call binds at most five image identities, not their bytes.
 Neither later messages nor an expanded history search can change that list.
 The selectors cannot be combined. Without a selection the tool generates;
-with a valid selection it sends actual image files to the SDK edit operation.
+with a valid selection it sends actual reference bytes to the selected edit endpoint.
 
 [Authorized source resolution](file-exchange-storage.md#image-edit-reference-inputs)
 completes before edit dispatch. A source failure never degrades to text-only
 generation or substitutes an older image. Both paths return one image using the
 selected integration's credential, endpoint, and account headers and use
-`gpt-image-2` or the validated explicit OpenAI API-key image model. The SDK edit
-operation uses multipart on both credential routes with no format fallback.
+`gpt-image-2` or the validated explicit OpenAI API-key image model. Public OpenAI
+API-key edits use SDK multipart. ChatGPT OAuth edits use Codex JSON with one
+`images[].image_url` data URL per reference, in the selected order and with the
+verified media type. The existing source limits apply before encoding; Base64
+expands the aggregate 40 MiB of source bytes to roughly 53.3 MiB before JSON
+framing and the prompt. A ChatGPT HTTP 413 asks for fewer or smaller references.
+The route never retries with a different format or falls back to text generation.
 Credentials and the configured model are not model-visible tool arguments.
 Provider output bytes stay transient until the shared generated-file admission.
 ChatGPT OAuth retains one forced persisted-token refresh and retry after the

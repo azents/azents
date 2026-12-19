@@ -539,6 +539,7 @@ class AgentEngineAdapter:
             return openai_images_client_factory(config)()
 
         return OpenAIImageGenerationExecutor(
+            provider=request.provider,
             model_identifier=model_identifier,
             client_factory=client_factory,
             load_references=references.load,

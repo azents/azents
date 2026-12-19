@@ -1,10 +1,12 @@
 """Auto-bound OpenAI Images API client tool."""
 
 import asyncio
+import base64
 import dataclasses
 import json
 from collections.abc import Awaitable, Callable
 
+import httpx2
 from openai import (
     APIConnectionError,
     APIStatusError,
@@ -14,8 +16,10 @@ from openai import (
     PermissionDeniedError,
     RateLimitError,
 )
+from openai.types import ImagesResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from azents.core.enums import LLMProvider
 from azents.core.openai_client_config import OpenAIResponsesClientConfig
 from azents.engine.events.provider_output import generated_image_output
 from azents.engine.events.types import ClientToolCallPayload
@@ -24,6 +28,7 @@ from azents.engine.run.types import FunctionTool, FunctionToolError, FunctionToo
 from azents.engine.tooling.make_tool import make_tool
 from azents.engine.tools.image_edit_references import (
     MAX_IMAGE_REFERENCES,
+    ImageUpload,
     PreparedImageUploads,
     supported_explicit_reference,
 )
@@ -118,10 +123,40 @@ def _with_safe_call_arguments(
     )
 
 
+async def _edit_chatgpt_image(
+    client: AsyncOpenAI, *, model: str, prompt: str, files: list[ImageUpload]
+) -> ImagesResponse:
+    """Send verified reference bytes in the Codex endpoint's JSON format."""
+    response = await client.post(
+        "/images/edits",
+        cast_to=httpx2.Response,
+        body={
+            "model": model,
+            "prompt": prompt,
+            "n": 1,
+            "images": [
+                {
+                    "image_url": (
+                        f"data:{media_type};base64,{base64.b64encode(body).decode('ascii')}"
+                    )
+                }
+                for _, body, media_type in files
+            ],
+        },
+    )
+    try:
+        return ImagesResponse.model_validate(response.json())
+    except ValueError:
+        raise FunctionToolError(
+            "OpenAI image editing returned an invalid response."
+        ) from None
+
+
 @dataclasses.dataclass(frozen=True)
 class OpenAIImageGenerationExecutor:
     """Generate one image through the selected OpenAI integration."""
 
+    provider: LLMProvider
     model_identifier: str
     client_factory: OpenAIImagesClientFactory
     refresh_credential: RefreshOpenAICredential | None
@@ -151,18 +186,27 @@ class OpenAIImageGenerationExecutor:
                         "No reference images are available to edit."
                     )
             operation = "image editing" if editing else "image generation"
+            chatgpt_edit = editing and self.provider == LLMProvider.CHATGPT_OAUTH
             refreshed = False
             while True:
                 try:
                     async with self.client_factory() as client:
                         if uploads is not None:
                             await uploads.validate_dispatch()
-                            response = await client.images.edit(
-                                image=uploads.files,
-                                model=self.model_identifier,
-                                prompt=arguments.prompt,
-                                n=1,
-                            )
+                            if chatgpt_edit:
+                                response = await _edit_chatgpt_image(
+                                    client,
+                                    model=self.model_identifier,
+                                    prompt=arguments.prompt,
+                                    files=uploads.files,
+                                )
+                            else:
+                                response = await client.images.edit(
+                                    image=uploads.files,
+                                    model=self.model_identifier,
+                                    prompt=arguments.prompt,
+                                    n=1,
+                                )
                         else:
                             response = await client.images.generate(
                                 model=self.model_identifier,
@@ -192,15 +236,21 @@ class OpenAIImageGenerationExecutor:
                         f"OpenAI {operation} rate limit was exceeded. Try again later."
                     ) from exc
                 except APIStatusError as exc:
+                    message = f"OpenAI {operation} returned HTTP {exc.status_code}."
+                    if chatgpt_edit and exc.status_code == 413:
+                        message = (
+                            "ChatGPT rejected the image edit request as too large. "
+                            "Try fewer or smaller reference images."
+                        )
                     raise FunctionToolError(
-                        f"OpenAI {operation} returned HTTP {exc.status_code}.",
+                        message,
                         metadata={
                             "provider": "openai",
                             "operation": "image_generation",
                             "code": "http_failure",
                             "status": exc.status_code,
                         },
-                    ) from exc
+                    ) from None
                 except APIConnectionError as exc:
                     raise FunctionToolError(
                         f"OpenAI {operation} could not reach the provider."
