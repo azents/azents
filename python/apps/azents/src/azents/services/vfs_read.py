@@ -22,6 +22,7 @@ from azents.core.vfs import (
     VfsFileEntry,
     VfsLocation,
     VfsProjection,
+    is_model_only_skill_uri,
     parse_vfs_exact_uri,
     parse_vfs_glob_pattern,
     parse_vfs_search_uri,
@@ -499,7 +500,7 @@ class SkillsVfsReadBackend:
             raise ValueError("VFS text range must be positive and non-negative")
         projection = await self._projection(context)
         entry = projection.find(location.canonical)
-        if entry is None:
+        if entry is None or is_model_only_skill_uri(entry.canonical_uri):
             raise VfsReadError("not_found", "VFS file is unavailable")
         try:
             text = entry.decode_body().decode(encoding)
@@ -548,6 +549,8 @@ class SkillsVfsReadBackend:
         files: list[dict[str, str]] = []
         stopped_reason: str | None = None
         for entry in projection.entries:
+            if is_model_only_skill_uri(entry.canonical_uri):
+                continue
             if not _location_contains(
                 location,
                 entry.canonical_uri,
@@ -645,6 +648,8 @@ class SkillsVfsReadBackend:
         matches: list[str] = []
         stopped_reason: str | None = None
         for entry in projection.entries:
+            if is_model_only_skill_uri(entry.canonical_uri):
+                continue
             if time.monotonic() >= deadline:
                 stopped_reason = "deadline"
                 break
@@ -670,7 +675,7 @@ class SkillsVfsReadBackend:
     ) -> VfsFileEntry:
         projection = await self._projection(context)
         entry = projection.find(location.canonical)
-        if entry is None:
+        if entry is None or is_model_only_skill_uri(entry.canonical_uri):
             raise VfsReadError("not_found", "VFS file is unavailable")
         return entry
 

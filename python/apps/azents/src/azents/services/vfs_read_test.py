@@ -15,6 +15,7 @@ import pytest
 import azents.services.vfs_read as vfs_read_module
 from azents.core.session_resource_authority import SessionExecutionOwner
 from azents.core.vfs import (
+    IMAGEGEN_SKILL_URI,
     VfsLocation,
     VfsProjection,
     make_vfs_projection,
@@ -153,6 +154,7 @@ def _projection() -> VfsProjection:
                 b"beta\n",
                 "text/markdown",
             ),
+            (IMAGEGEN_SKILL_URI, b"needle model-only instructions\n", "text/markdown"),
         ],
     )
     return make_vfs_projection([revision])
@@ -169,6 +171,17 @@ def _context() -> VfsReadContext:
         owner_generation=7,
         memory_enabled=True,
     )
+
+
+async def test_generic_vfs_cannot_read_model_only_skill() -> None:
+    backend = SkillsVfsReadBackend(_ProjectionService(_projection()))
+    location = parse_vfs_exact_uri(IMAGEGEN_SKILL_URI)
+    with pytest.raises(VfsReadError, match="unavailable"):
+        await backend.read_text(
+            _context(), location, offset=0, limit=20, encoding="utf-8"
+        )
+    with pytest.raises(VfsReadError, match="unavailable"):
+        await backend.transfer_read(_context(), location)
 
 
 def test_registry_rejects_duplicate_mounts() -> None:

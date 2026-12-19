@@ -22,6 +22,7 @@ from azents.core.vfs import (
     VfsSourceSpec,
     VfsUriError,
     canonicalize_vfs_uri,
+    is_model_only_skill_uri,
     make_vfs_projection,
     make_vfs_source_revision,
     make_vfs_uri,
@@ -297,6 +298,10 @@ class VfsProjectionService:
             raise VfsFileResolutionError(
                 "unsupported_mount",
                 f"Unsupported azents:// mount: {mount}",
+            )
+        if is_model_only_skill_uri(canonical_uri):
+            raise VfsFileResolutionError(
+                "not_found", "VFS file is unavailable in this access path."
             )
         projection = await self.load_run_projection(
             run_id=run_id,

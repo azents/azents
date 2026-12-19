@@ -64,8 +64,10 @@ from azents.core.openai_client_config import OpenAIResponsesClientConfig
 from azents.core.openrouter import OPENROUTER_API_BASE_URL, OPENROUTER_APP_TITLE
 from azents.core.session_execution_data import SessionExecutionRecord
 from azents.core.session_resource_authority import SessionExecutionOwner
+from azents.core.skill_projection import SkillProjectionState
 from azents.core.system_setting_payload import SystemSettingPayloadResolver
 from azents.core.tools import Toolkit, ToolkitState, ToolkitStatus, TurnContext
+from azents.core.vfs import IMAGEGEN_SKILL_URI, make_vfs_projection
 from azents.core.work_context import WorkContext
 from azents.engine.context.compaction import (
     SummaryModelCall,
@@ -159,6 +161,8 @@ from azents.engine.tools.run_tool_to_file import (
     RUN_TOOL_TO_FILE_NAME,
     LateBoundClientToolInvoker,
 )
+from azents.engine.tools.skill import SkillToolkit
+from azents.engine.tools.skill_test import _SkillStore, _VfsService
 from azents.engine.tools.xai_image_generation import XaiImagineClientFactory
 from azents.rdb.session import SessionManager
 from azents.rdb.session_capabilities import ReadSession, ReadWriteSession, WriteSession
@@ -202,6 +206,7 @@ from azents.services.model_metadata_projection import (
     project_integration_replacement_entries,
 )
 from azents.services.oauth_runtime_clients import create_runtime_oauth_client_factories
+from azents.services.vfs import GLOBAL_RELEASE_SOURCE, ReleaseVfsCatalog
 from azents.services.xai_imagine import (
     XaiImagineAuthenticationError,
     XaiImagineClient,
@@ -1920,19 +1925,31 @@ def _xai_oauth_inference_state() -> SessionInferenceState:
     )
 
 
+@pytest.mark.parametrize("image_enabled", [True, False])
 @pytest.mark.parametrize(
     ("provider", "base_url", "model_config"),
     [
         (LLMProvider.OPENAI, None, {"model": "gpt-image-2.5-flare"}),
         (LLMProvider.CHATGPT_OAUTH, CHATGPT_OAUTH_BACKEND_BASE_URL, {}),
+        (LLMProvider.GOOGLE_GEMINI, None, {}),
     ],
 )
-async def test_openai_image_generation_is_bound_as_client_function_tool(
+async def test_imagegen_skill_follows_prepared_image_capability(
     provider: LLMProvider,
     base_url: str | None,
     model_config: dict[str, str],
+    image_enabled: bool,
 ) -> None:
-    """Advertise image generation as a function, never a hosted tool."""
+    """Bind the managed Skill only to requests with the actual image tool."""
+    snapshot = await ReleaseVfsCatalog().snapshot([GLOBAL_RELEASE_SOURCE])
+    projection = make_vfs_projection(snapshot.revisions)
+    toolkit = SkillToolkit(
+        store=_SkillStore(SkillProjectionState()),
+        projection_service=None,
+        vfs_projection_service=_VfsService(projection),
+        agent_id="agent-1",
+        session_id="session-1",
+    )
     execution = _Execution()
     adapter = _agent_engine_adapter(
         session_manager=_session_context,
@@ -1943,6 +1960,15 @@ async def test_openai_image_generation_is_bound_as_client_function_tool(
         credential_kwargs["base_url"] = base_url
         credential_kwargs["extra_headers"] = {"ChatGPT-Account-Id": "account-1"}
 
+    hosted = provider == LLMProvider.GOOGLE_GEMINI
+    tool_specs = [
+        *(
+            [BuiltinToolSpec(name="image_generation", config=model_config)]
+            if image_enabled
+            else []
+        ),
+        *([] if hosted else [BuiltinToolSpec(name="web_search", config={})]),
+    ]
     _ = [
         emit
         async for emit in adapter.run(
@@ -1954,9 +1980,10 @@ async def test_openai_image_generation_is_bound_as_client_function_tool(
                 session_id="session-1",
                 user_messages=[],
                 agent_prompt=None,
-                toolkits=[],
+                toolkits=[ToolkitBinding(toolkit, "skill", "skill", False)],
                 provider=provider,
-                model="gpt-5.6-luna",
+                model="gemini-3-pro-image-preview" if hosted else "gpt-5.6-luna",
+                model_developer=LLMModelDeveloper.GOOGLE if hosted else None,
                 model_capabilities=ModelCapabilities(
                     tool_calling=ModelToolCallingCapabilities(supported=True),
                     built_in_tools=ModelBuiltInToolCapabilities(
@@ -1970,10 +1997,7 @@ async def test_openai_image_generation_is_bound_as_client_function_tool(
                 auto_compaction_threshold_tokens=None,
                 inference_state=None,
                 compaction_provider_integration_id=None,
-                builtin_tools=[
-                    BuiltinToolSpec(name="image_generation", config=model_config),
-                    BuiltinToolSpec(name="web_search", config={}),
-                ],
+                builtin_tools=tool_specs,
             ),
             RunContext(
                 model_operation_completion=None,
@@ -1991,15 +2015,56 @@ async def test_openai_image_generation_is_bound_as_client_function_tool(
 
     assert execution.prepared_model_call is not None
     prepared_request = execution.prepared_model_call.native_request
-    assert isinstance(prepared_request, OpenAIResponsesRequest)
-    assert any(
-        tool.get("type") == "function" and tool.get("name") == "image_generation"
-        for tool in prepared_request.tools
+    if hosted:
+        assert isinstance(prepared_request, PydanticAIRequest)
+        assert bool(prepared_request.parameters.native_tools) == image_enabled
+        assert not any(
+            tool.name == "image_generation"
+            for tool in prepared_request.parameters.function_tools
+        )
+    else:
+        assert isinstance(prepared_request, OpenAIResponsesRequest)
+        assert image_enabled == any(
+            tool.get("type") == "function" and tool.get("name") == "image_generation"
+            for tool in prepared_request.tools
+        )
+        assert any(tool.get("type") == "web_search" for tool in prepared_request.tools)
+        assert not any(
+            tool.get("type") == "image_generation" for tool in prepared_request.tools
+        )
+    analysis = execution.prepared_model_call.system_prompt_analysis
+    assert analysis is not None and analysis.final_prompt is not None
+    assert (IMAGEGEN_SKILL_URI in analysis.final_prompt.content) == image_enabled
+    call = ClientToolCallPayload(
+        call_id="load-imagegen",
+        name="load_skill",
+        arguments=json.dumps({"skill_path": IMAGEGEN_SKILL_URI}),
+        wire_dialect="json_function",
+        native_artifact=_artifact({"type": "function_call"}),
     )
-    assert any(tool.get("type") == "web_search" for tool in prepared_request.tools)
-    assert not any(
-        tool.get("type") == "image_generation" for tool in prepared_request.tools
-    )
+    loader_result = await execution.prepared_model_call.tool_executor.execute(call)
+    assert loader_result.status == ("completed" if image_enabled else "failed")
+    assert (
+        "num_last_images_to_include" in loader_result.model_dump_json()
+    ) == image_enabled
+    if image_enabled:
+        preparer = execution.model_call_preparer
+        assert preparer is not None
+        original = tool_specs[:]
+        tool_specs[:] = [spec for spec in original if spec.name != "image_generation"]
+        hidden = await preparer(transcript=[], model=prepared_request.model)
+        hidden_analysis = hidden.system_prompt_analysis
+        assert hidden_analysis is not None and hidden_analysis.final_prompt is not None
+        assert IMAGEGEN_SKILL_URI not in hidden_analysis.final_prompt.content
+        assert (await hidden.tool_executor.execute(call)).status == "failed"
+        tool_specs[:] = original
+        restored = await preparer(transcript=[], model=prepared_request.model)
+        restored_analysis = restored.system_prompt_analysis
+        assert (
+            restored_analysis is not None and restored_analysis.final_prompt is not None
+        )
+        assert IMAGEGEN_SKILL_URI in restored_analysis.final_prompt.content
+        assert (await restored.tool_executor.execute(call)).status == "completed"
 
 
 class _SDKWireBuiltinExecution(_Execution):

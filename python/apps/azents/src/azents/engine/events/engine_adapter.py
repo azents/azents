@@ -111,7 +111,7 @@ from azents.engine.events.pydantic_ai_output import PydanticAIOutputNormalizer
 from azents.engine.events.pydantic_ai_types import PydanticAIRequest
 from azents.engine.events.responses_continuation import ResponsesContinuationPlanner
 from azents.engine.events.responses_lowering import resolve_openai_service_tier
-from azents.engine.events.system_prompt import build_system_prompt
+from azents.engine.events.system_prompt import ToolkitPromptInput, build_system_prompt
 from azents.engine.events.tool_invocation import (
     ClientToolInvoker,
     PreparedClientToolInvocation,
@@ -208,6 +208,7 @@ from azents.engine.tools.run_tool_to_file import (
     LateBoundClientToolInvoker,
     RunToolToFileToolkitProvider,
 )
+from azents.engine.tools.skill import SkillToolkit
 from azents.engine.tools.xai_image_generation import (
     XaiImageGenerationExecutor,
     XaiImagineClientFactory,
@@ -1003,11 +1004,62 @@ class AgentEngineAdapter:
                     raise UnsupportedRequiredBuiltinToolError(
                         f"Required builtin tool is not supported: {tool.name}"
                     )
+            static_prompts = catalog.static_prompt_fragment_inputs_for(
+                provider_visible_tool_names
+            )
+            image_available = (
+                "image_generation" in provider_visible_tool_names
+                and any(
+                    spec.name == "image_generation"
+                    for spec in resolved_builtin_tools.client_executed
+                )
+            ) or any(
+                spec.name == "image_generation"
+                for spec in resolved_builtin_tools.provider_hosted
+            )
+            if image_available and "load_skill" in provider_visible_tool_names:
+                skill_toolkit = next(
+                    (
+                        binding.toolkit
+                        for binding in catalog.active_toolkit_bindings
+                        if not binding.use_prefix
+                        and isinstance(binding.toolkit, SkillToolkit)
+                    ),
+                    None,
+                )
+                if skill_toolkit is not None:
+                    imagegen = await skill_toolkit.prepare_imagegen(
+                        run_id=context.run_id, workspace_id=request.workspace_id
+                    )
+                    if imagegen is not None:
+                        loader = imagegen.bind_loader(catalog.tools["load_skill"])
+                        catalog = dataclasses.replace(
+                            catalog,
+                            tools={**catalog.tools, "load_skill": loader},
+                            entries={
+                                **catalog.entries,
+                                "load_skill": dataclasses.replace(
+                                    catalog.entries["load_skill"], tool=loader
+                                ),
+                            },
+                        )
+                        item = imagegen.item
+                        static_prompts.append(
+                            ToolkitPromptInput(
+                                id="builtin-imagegen-skill",
+                                label="Image generation skill",
+                                content=(
+                                    f"For relevant work, use `load_skill` to load "
+                                    f"**{item.name}** at `{item.skill_path}`. "
+                                    f"{item.description}"
+                                ),
+                                metadata={"source_kind": "azents"},
+                                required_tool_name="load_skill",
+                            )
+                        )
             system_prompt_result = build_system_prompt(
                 agent_prompt=request.agent_prompt,
-                static_toolkit_prompts=catalog.static_prompt_fragment_inputs_for(
-                    provider_visible_tool_names
-                ),
+                static_toolkit_prompts=static_prompts,
                 dynamic_toolkit_prompts=catalog.dynamic_prompt_fragment_inputs,
                 injected_prompts=injected_prompts,
             )
