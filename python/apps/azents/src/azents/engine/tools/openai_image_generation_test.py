@@ -10,6 +10,7 @@ import pytest
 from openai import AsyncOpenAI
 from PIL import Image
 
+from azents.core.enums import LLMProvider
 from azents.core.openai_client_config import OpenAIResponsesClientConfig
 from azents.engine.events.types import (
     ClientToolCallPayload,
@@ -54,13 +55,18 @@ def _factory(
 
 
 @pytest.mark.parametrize(
-    ("base_url", "model"),
+    ("provider", "base_url", "model"),
     [
-        ("https://api.openai.com/v1", "gpt-image-2.5-flare"),
-        ("https://chatgpt.com/backend-api/codex", OPENAI_IMAGE_DEFAULT_MODEL),
+        (LLMProvider.OPENAI, "https://api.openai.com/v1", "gpt-image-2.5-flare"),
+        (
+            LLMProvider.CHATGPT_OAUTH,
+            "https://chatgpt.com/backend-api/codex",
+            OPENAI_IMAGE_DEFAULT_MODEL,
+        ),
     ],
 )
 async def test_generate_one_image_via_selected_endpoint_without_durable_base64(
+    provider: LLMProvider,
     base_url: str,
     model: str,
 ) -> None:
@@ -79,6 +85,7 @@ async def test_generate_one_image_via_selected_endpoint_without_durable_base64(
         )
 
     tool = OpenAIImageGenerationExecutor(
+        provider=provider,
         model_identifier=model,
         client_factory=_factory(
             httpx2.MockTransport(respond),
@@ -99,20 +106,44 @@ async def test_generate_one_image_via_selected_endpoint_without_durable_base64(
 
 
 @pytest.mark.parametrize(
-    "base_url",
-    ["https://api.openai.com/v1", "https://chatgpt.com/backend-api/codex"],
+    ("provider", "base_url"),
+    [
+        (LLMProvider.OPENAI, "https://api.openai.com/v1"),
+        (LLMProvider.CHATGPT_OAUTH, "https://chatgpt.com/backend-api/codex"),
+    ],
 )
-async def test_edit_uploads_references_in_order(base_url: str) -> None:
+async def test_edit_uploads_references_in_order(
+    provider: LLMProvider, base_url: str
+) -> None:
     image = _image()
+    jpeg_buffer = BytesIO()
+    Image.new("RGB", (3, 3), "red").save(jpeg_buffer, format="JPEG")
+    jpeg = jpeg_buffer.getvalue()
+    png_b64 = base64.b64encode(image).decode()
+    jpeg_b64 = base64.b64encode(jpeg).decode()
     calls: list[str] = []
 
     def respond(request: httpx2.Request) -> httpx2.Response:
         calls.append(str(request.url))
-        assert request.headers["content-type"].startswith("multipart/form-data;")
-        assert request.content.index(b"first.png") < request.content.index(
-            b"second.png"
-        )
-        assert request.content.count(image) == 2
+        assert request.headers["authorization"] == "Bearer private-credential"
+        if provider == LLMProvider.CHATGPT_OAUTH:
+            assert request.headers["content-type"] == "application/json"
+            assert request.headers["chatgpt-account-id"] == "account-1"
+            assert json.loads(request.content) == {
+                "model": OPENAI_IMAGE_DEFAULT_MODEL,
+                "prompt": "Edit the first image",
+                "n": 1,
+                "images": [
+                    {"image_url": f"data:image/png;base64,{png_b64}"},
+                    {"image_url": f"data:image/jpeg;base64,{jpeg_b64}"},
+                ],
+            }
+        else:
+            assert request.headers["content-type"].startswith("multipart/form-data;")
+            assert request.content.index(b"first.png") < request.content.index(
+                b"second.jpg"
+            )
+            assert request.content.index(image) < request.content.index(jpeg)
         return httpx2.Response(
             200,
             json={
@@ -125,12 +156,17 @@ async def test_edit_uploads_references_in_order(base_url: str) -> None:
         assert paths == ["exchange://target", "/workspace/reference.png"]
         assert count is None
         return PreparedImageUploads(
-            [("first.png", image, "image/png"), ("second.png", image, "image/png")], ()
+            [("first.png", image, "image/png"), ("second.jpg", jpeg, "image/jpeg")], ()
         )
 
     tool = OpenAIImageGenerationExecutor(
+        provider=provider,
         model_identifier=OPENAI_IMAGE_DEFAULT_MODEL,
-        client_factory=_factory(httpx2.MockTransport(respond), base_url=base_url),
+        client_factory=_factory(
+            httpx2.MockTransport(respond),
+            base_url=base_url,
+            headers={"ChatGPT-Account-Id": "account-1"},
+        ),
         refresh_credential=None,
         load_references=load,
     ).make_tool()
@@ -145,6 +181,45 @@ async def test_edit_uploads_references_in_order(base_url: str) -> None:
     assert calls == [f"{base_url}/images/edits"]
     assert isinstance(result, FunctionToolResult)
     assert result.generated_files and result.generated_files[0].body == image
+    assert "data:image/" not in result.model_dump_json()
+
+
+@pytest.mark.parametrize(
+    ("status", "message"),
+    [(413, "fewer or smaller"), (200, "invalid response")],
+)
+async def test_chatgpt_edit_failure_is_sanitized_and_never_falls_back(
+    status: int, message: str
+) -> None:
+    requests = 0
+
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        nonlocal requests
+        requests += 1
+        assert request.url.path == "/backend-api/codex/images/edits"
+        return httpx2.Response(status, json={"error": request.content.decode()})
+
+    async def load(_paths: list[str], _count: int | None) -> PreparedImageUploads:
+        return PreparedImageUploads([("source.png", _image(), "image/png")], ())
+
+    tool = OpenAIImageGenerationExecutor(
+        provider=LLMProvider.CHATGPT_OAUTH,
+        model_identifier=OPENAI_IMAGE_DEFAULT_MODEL,
+        client_factory=_factory(
+            httpx2.MockTransport(respond),
+            base_url="https://chatgpt.com/backend-api/codex",
+        ),
+        refresh_credential=None,
+        load_references=load,
+    ).make_tool()
+    with pytest.raises(FunctionToolError, match=message) as error:
+        await tool.handler(
+            '{"prompt":"Make it green","referenced_images":["/source.png"]}'
+        )
+    assert requests == 1
+    assert "data:image/" not in str(error.value)
+    if status == 413:
+        assert error.value.metadata["status"] == 413
 
 
 @pytest.mark.parametrize(
@@ -161,6 +236,7 @@ async def test_invalid_selection_never_dispatches(selection: dict[str, object]) 
         pytest.fail("An invalid selection must not dispatch")
 
     tool = OpenAIImageGenerationExecutor(
+        provider=LLMProvider.OPENAI,
         model_identifier=OPENAI_IMAGE_DEFAULT_MODEL,
         client_factory=unexpected_client,
         refresh_credential=None,
@@ -233,6 +309,7 @@ async def test_provider_failures_are_sanitized(
         )
 
     tool = OpenAIImageGenerationExecutor(
+        provider=LLMProvider.OPENAI,
         model_identifier=OPENAI_IMAGE_DEFAULT_MODEL,
         client_factory=_factory(httpx2.MockTransport(respond)),
         refresh_credential=None,
@@ -251,6 +328,7 @@ async def test_missing_or_invalid_image_fails_closed(
         return httpx2.Response(200, json={"created": 1, "data": data})
 
     tool = OpenAIImageGenerationExecutor(
+        provider=LLMProvider.OPENAI,
         model_identifier=OPENAI_IMAGE_DEFAULT_MODEL,
         client_factory=_factory(httpx2.MockTransport(respond)),
         refresh_credential=None,
@@ -269,6 +347,7 @@ async def test_tool_schema_hides_credentials_and_rejects_oversized_prompt() -> N
         return httpx2.Response(500)
 
     tool = OpenAIImageGenerationExecutor(
+        provider=LLMProvider.OPENAI,
         model_identifier=OPENAI_IMAGE_DEFAULT_MODEL,
         client_factory=_factory(httpx2.MockTransport(respond)),
         refresh_credential=None,
@@ -289,14 +368,30 @@ async def test_tool_schema_hides_credentials_and_rejects_oversized_prompt() -> N
     assert calls == 0
 
 
-async def test_subscription_refreshes_once_after_image_unauthorized() -> None:
-    encoded = base64.b64encode(_image()).decode()
+@pytest.mark.parametrize(
+    ("editing", "revoke_on_retry"), [(False, False), (True, False), (True, True)]
+)
+async def test_subscription_refreshes_once_after_image_unauthorized(
+    editing: bool,
+    revoke_on_retry: bool,
+) -> None:
+    body = _image()
+    encoded = base64.b64encode(body).decode()
     credential = "expired-token"
     requests: list[str] = []
     refresh_count = 0
+    guard_count = 0
 
     def respond(request: httpx2.Request) -> httpx2.Response:
         requests.append(request.headers["authorization"])
+        if editing:
+            assert request.url.path.endswith("/images/edits")
+            assert json.loads(request.content)["images"] == [
+                {"image_url": f"data:image/png;base64,{encoded}"}
+            ]
+            assert guard_count == len(requests)
+        else:
+            assert request.url.path.endswith("/images/generations")
         if request.headers["authorization"] == "Bearer expired-token":
             return httpx2.Response(401, json={"error": {"message": "expired"}})
         return httpx2.Response(
@@ -316,16 +411,36 @@ async def test_subscription_refreshes_once_after_image_unauthorized() -> None:
         credential = "refreshed-token"
         refresh_count += 1
 
+    async def guard() -> bool:
+        nonlocal guard_count
+        guard_count += 1
+        return not revoke_on_retry or guard_count == 1
+
+    async def load(paths: list[str], count: int | None) -> PreparedImageUploads:
+        assert not paths and count == 1
+        return PreparedImageUploads([("reference.png", body, "image/png")], (guard,))
+
     tool = OpenAIImageGenerationExecutor(
+        provider=LLMProvider.CHATGPT_OAUTH,
         model_identifier=OPENAI_IMAGE_DEFAULT_MODEL,
         client_factory=create,
         refresh_credential=refresh,
+        load_references=load,
     ).make_tool()
-    result = await tool.handler('{"prompt":"Draw an image"}')
+    arguments: dict[str, str | int] = {"prompt": "Draw an image"}
+    if editing:
+        arguments["num_last_images_to_include"] = 1
+    if revoke_on_retry:
+        with pytest.raises(FunctionToolError, match="reference is unavailable"):
+            await tool.handler(json.dumps(arguments))
+        assert requests == ["Bearer expired-token"]
+    else:
+        result = await tool.handler(json.dumps(arguments))
+        assert isinstance(result, FunctionToolResult)
+        assert requests == ["Bearer expired-token", "Bearer refreshed-token"]
 
-    assert isinstance(result, FunctionToolResult)
     assert refresh_count == 1
-    assert requests == ["Bearer expired-token", "Bearer refreshed-token"]
+    assert guard_count == (2 if editing else 0)
 
 
 async def test_subscription_stops_after_second_unauthorized() -> None:
@@ -342,8 +457,12 @@ async def test_subscription_stops_after_second_unauthorized() -> None:
         refresh_count += 1
 
     tool = OpenAIImageGenerationExecutor(
+        provider=LLMProvider.CHATGPT_OAUTH,
         model_identifier=OPENAI_IMAGE_DEFAULT_MODEL,
-        client_factory=_factory(httpx2.MockTransport(respond)),
+        client_factory=_factory(
+            httpx2.MockTransport(respond),
+            base_url="https://chatgpt.com/backend-api/codex",
+        ),
         refresh_credential=refresh,
     ).make_tool()
     with pytest.raises(FunctionToolError, match="reconnect"):
