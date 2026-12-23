@@ -551,7 +551,11 @@ export const MobileKeyboardDemo = {
 class SimulatedVisualViewport extends EventTarget {
   height = document.documentElement.clientHeight;
   offsetTop = 0;
+  pageTop = 0;
   scale = 1;
+  documentScroll = 0;
+  resetCalls: unknown[] = [];
+  recoverOnReset = true;
 }
 
 function replaceVisualViewport(
@@ -662,6 +666,108 @@ export const MobileKeyboardViewport = {
     visual.height = Math.round(layoutHeight * 0.6);
     visual.dispatchEvent(new Event("resize"));
     await expectBounds(original.top, original.height);
+  },
+} satisfies Story;
+
+export const MobileKeyboardDocumentScroll = {
+  ...MobileKeyboardDemo,
+  globals: { viewport: { value: "mobile1", isRotated: false } },
+  beforeEach: () => {
+    const visual = new SimulatedVisualViewport();
+    const restoreVisual = replaceVisualViewport(visual);
+    const scrollY = Object.getOwnPropertyDescriptor(window, "scrollY");
+    const scrollTo = Object.getOwnPropertyDescriptor(window, "scrollTo");
+    Object.defineProperty(window, "scrollY", {
+      configurable: true,
+      get: () => visual.documentScroll,
+    });
+    window.scrollTo = (...args: unknown[]) => {
+      visual.resetCalls.push(args);
+      if (visual.recoverOnReset) {
+        visual.height = document.documentElement.clientHeight;
+        visual.offsetTop = 0;
+        visual.pageTop = 0;
+        visual.documentScroll = 0;
+      }
+    };
+    return () => {
+      restoreVisual();
+      if (scrollTo) {
+        Object.defineProperty(window, "scrollTo", scrollTo);
+      } else {
+        Reflect.deleteProperty(window, "scrollTo");
+      }
+      if (scrollY) {
+        Object.defineProperty(window, "scrollY", scrollY);
+      } else {
+        Reflect.deleteProperty(window, "scrollY");
+      }
+    };
+  },
+  play: async ({ canvasElement }) => {
+    const input = within(canvasElement).getByRole("textbox", {
+      name: "Chat message",
+    });
+    const visual = window.visualViewport;
+    if (!(visual instanceof SimulatedVisualViewport)) {
+      throw new Error("Expected the simulated visual viewport.");
+    }
+    const layoutHeight = document.documentElement.clientHeight;
+    visual.height = layoutHeight;
+    const resetArgs = [{ top: 0, left: 0, behavior: "instant" }];
+    const heightProperty = "--contained-visual-viewport-height";
+    const fitHistory: string[] = [];
+    const mutations = new MutationObserver((records) => {
+      for (const record of records) {
+        if (record.oldValue?.includes(heightProperty)) {
+          fitHistory.push(record.oldValue);
+        }
+      }
+      fitHistory.push(document.body.style.getPropertyValue(heightProperty));
+    });
+    mutations.observe(document.body, {
+      attributes: true,
+      attributeFilter: ["style"],
+      attributeOldValue: true,
+    });
+
+    const reportRootScroll = (offsetTop: number): void => {
+      visual.documentScroll = 76;
+      visual.pageTop = visual.documentScroll;
+      visual.height = layoutHeight - visual.pageTop;
+      visual.offsetTop = offsetTop;
+      window.dispatchEvent(new Event("scroll"));
+    };
+
+    try {
+      for (const [index, offsetTop] of [0, 76].entries()) {
+        await userEvent.click(input);
+        reportRootScroll(offsetTop);
+        await waitFor(() => expect(visual.resetCalls).toHaveLength(index + 1));
+        await expect(visual.resetCalls[index]).toEqual(resetArgs);
+        await expect(visual.documentScroll).toBe(0);
+        await expect(input).toHaveFocus();
+        input.blur();
+      }
+      await expect(fitHistory.filter(Boolean)).toEqual([]);
+
+      // If the scroll request is ignored, fit once without fighting WebKit.
+      await userEvent.click(input);
+      visual.recoverOnReset = false;
+      reportRootScroll(76);
+      await waitFor(() =>
+        expect(document.body.style.getPropertyValue(heightProperty)).toBe(
+          `${visual.height}px`,
+        ),
+      );
+      await expect(visual.resetCalls).toEqual([
+        resetArgs,
+        resetArgs,
+        resetArgs,
+      ]);
+    } finally {
+      mutations.disconnect();
+    }
   },
 } satisfies Story;
 
