@@ -17,8 +17,8 @@
 
 :global(body):has(.viewport) {
   position: fixed;
-  inset: 0;
-  height: 100%;
+  inset: var(--contained-visual-viewport-top, 0) 0 auto;
+  height: var(--contained-visual-viewport-height, 100%);
   min-height: 0;
   overflow: hidden;
   touch-action: pinch-zoom;
