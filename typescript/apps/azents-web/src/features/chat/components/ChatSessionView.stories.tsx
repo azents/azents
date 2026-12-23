@@ -548,29 +548,130 @@ export const MobileKeyboardDemo = {
   },
 } satisfies Story;
 
+class SimulatedVisualViewport extends EventTarget {
+  height = document.documentElement.clientHeight;
+  offsetTop = 0;
+  scale = 1;
+}
+
+function replaceVisualViewport(
+  value: SimulatedVisualViewport | null,
+): () => void {
+  const descriptor = Object.getOwnPropertyDescriptor(window, "visualViewport");
+  Object.defineProperty(window, "visualViewport", {
+    configurable: true,
+    value,
+  });
+  return () => {
+    if (descriptor) {
+      Object.defineProperty(window, "visualViewport", descriptor);
+    } else {
+      Reflect.deleteProperty(window, "visualViewport");
+    }
+  };
+}
+
+export const MobileKeyboardViewport = {
+  ...MobileKeyboardDemo,
+  globals: { viewport: { value: "mobile1", isRotated: false } },
+  beforeEach: () => replaceVisualViewport(new SimulatedVisualViewport()),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const composer = canvas.getByRole("textbox", { name: "Chat message" });
+    const frame = canvasElement.querySelector(
+      "[data-scroll-contained-viewport]",
+    );
+    const overlay = canvasElement.querySelector("[data-chat-composer-overlay]");
+    const visual = window.visualViewport;
+    if (
+      !(frame instanceof HTMLElement) ||
+      !(overlay instanceof HTMLElement) ||
+      !(visual instanceof SimulatedVisualViewport)
+    ) {
+      throw new Error(
+        "Expected the chat frame, composer and simulated viewport.",
+      );
+    }
+    const original = frame.getBoundingClientRect();
+    const layoutHeight = document.documentElement.clientHeight;
+    visual.height = layoutHeight;
+
+    const expectBounds = async (top: number, height: number): Promise<void> => {
+      await waitFor(async () => {
+        await expect(frame.getBoundingClientRect().top).toBeCloseTo(top, 0);
+        await expect(frame.getBoundingClientRect().height).toBeCloseTo(
+          height,
+          0,
+        );
+        await expect(overlay.getBoundingClientRect().bottom).toBeCloseTo(
+          top + height,
+          0,
+        );
+      });
+    };
+
+    await userEvent.click(composer);
+    await expect(composer).toHaveFocus();
+    await expectBounds(original.top, original.height);
+
+    // Simulate Safari shrinking and then panning the visual viewport while
+    // leaving the layout viewport unchanged.
+    visual.height = Math.round(layoutHeight * 0.6);
+    visual.dispatchEvent(new Event("resize"));
+    await expectBounds(0, visual.height);
+    visual.offsetTop = Math.round(layoutHeight * 0.18);
+    visual.dispatchEvent(new Event("scroll"));
+    await expectBounds(visual.offsetTop, visual.height);
+    await expect(document.documentElement.clientHeight).toBe(layoutHeight);
+    await expect(composer).toHaveFocus();
+
+    visual.scale = 1.5;
+    visual.dispatchEvent(new Event("resize"));
+    await expectBounds(original.top, original.height);
+    visual.scale = 1;
+    visual.dispatchEvent(new Event("resize"));
+    await expectBounds(visual.offsetTop, visual.height);
+
+    // The keyboard can be dismissed without blurring the textarea.
+    visual.offsetTop = 0;
+    visual.height = layoutHeight;
+    visual.dispatchEvent(new Event("resize"));
+    await expectBounds(original.top, original.height);
+    await expect(composer).toHaveFocus();
+
+    visual.height = Math.round(layoutHeight * 0.6);
+    visual.dispatchEvent(new Event("resize"));
+    await expectBounds(0, visual.height);
+    const model = canvas.getByRole("button", { name: "Model" });
+    const pointer = userEvent.setup();
+    await pointer.pointer({ target: model, keys: "[MouseLeft>]" });
+    await expect(composer).not.toHaveFocus();
+    // Blurring on pointer down must not move the button before release.
+    await expectBounds(0, visual.height);
+    await pointer.pointer({ target: model, keys: "[/MouseLeft]" });
+    await waitFor(() =>
+      expect(
+        within(document.body).getByRole("dialog", { name: "Model" }),
+      ).toBeVisible(),
+    );
+    visual.height = layoutHeight;
+    visual.dispatchEvent(new Event("resize"));
+    await expectBounds(original.top, original.height);
+    // A later change without composer focus must not start tracking again.
+    visual.offsetTop = Math.round(layoutHeight * 0.18);
+    visual.height = Math.round(layoutHeight * 0.6);
+    visual.dispatchEvent(new Event("resize"));
+    await expectBounds(original.top, original.height);
+  },
+} satisfies Story;
+
 export const OverlayWithoutVisualViewport = {
   ...MobileKeyboardDemo,
   args: {
     ...MobileKeyboardDemo.args,
     headerSession: { ...session, title: "Composer overlay · no viewport API" },
   },
-  beforeEach: () => {
-    const descriptor = Object.getOwnPropertyDescriptor(
-      window,
-      "visualViewport",
-    );
-    Object.defineProperty(window, "visualViewport", {
-      configurable: true,
-      value: null,
-    });
-    return () => {
-      if (descriptor) {
-        Object.defineProperty(window, "visualViewport", descriptor);
-      } else {
-        Reflect.deleteProperty(window, "visualViewport");
-      }
-    };
-  },
+  beforeEach: () => replaceVisualViewport(null),
   play: async ({ canvasElement }) => {
     await expect(window.visualViewport).toBeNull();
     const overlay = canvasElement.querySelector("[data-chat-composer-overlay]");
