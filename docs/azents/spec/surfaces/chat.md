@@ -25,8 +25,8 @@ and Agent content inherit its height. Leaving the chat route removes that contai
 settings and directory pages keep their ordinary document scrolling. Non-scrolling chat
 surfaces permit pinch zoom but do not initiate vertical touch panning. The native timeline
 and draft content scrollers explicitly permit vertical panning and pinch zoom. Native
-textarea editing, multiline scrolling and selection remain unchanged. Touch panning
-ownership uses CSS `touch-action`, without forced focus or gesture cancellation.
+textarea editing, multiline scrolling and selection remain unchanged once the input is
+focused. Touch panning ownership uses CSS `touch-action`.
 
 Concrete-session composers float over the conversation in a separate layer anchored to
 the chat column's lower edge. The surrounding layer is transparent and lets pointer
@@ -44,11 +44,11 @@ Both chat routes request `interactive-widget=resizes-content` viewport behavior 
 supporting browsers resize the layout with the on-screen keyboard. While the composer
 is focused, if the unzoomed visual viewport is shorter than the layout viewport
 (as on Safari with the keyboard open), the fixed chat frame fits the visual
-viewport's top and height. If focus scrolls the contained document and clips the
-viewport at the document bottom, the frame first requests a single root-scroll
-reset for that interaction and then reads the new viewport bounds; it does not
-fit the clipped measurement in the same frame. The timeline keeps its own scroll
-position. The header and composer stay at the visible edges
+viewport's top and height. On iOS, a short single-finger tap on the unfocused
+composer requests focus without automatic scrolling. Drags, long presses, and
+taps into the already focused composer keep their native behavior. Abrupt height
+changes after that tap ease briefly between measured heights unless reduced motion
+is enabled. The chat does not reset document scroll. The header and composer stay at the visible edges
 while the conversation or draft setup scrolls inside the frame. Once fitted,
 the frame tracks the unzoomed viewport until it recovers, even if the composer
 loses focus. This keeps composer controls from moving mid-tap. Browsers without

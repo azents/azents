@@ -190,7 +190,7 @@ STORIES = {
         "Mobile Chat",
         "Mobile Keyboard Demo",
         "Mobile Keyboard Viewport",
-        "Mobile Keyboard Document Scroll",
+        "Mobile Keyboard Touch Focus",
         "Overlay Without Visual Viewport",
         "Fade Scrollbar Demo",
         "Desktop Composer Fade",

@@ -551,11 +551,7 @@ export const MobileKeyboardDemo = {
 class SimulatedVisualViewport extends EventTarget {
   height = document.documentElement.clientHeight;
   offsetTop = 0;
-  pageTop = 0;
   scale = 1;
-  documentScroll = 0;
-  resetCalls: unknown[] = [];
-  recoverOnReset = true;
 }
 
 function replaceVisualViewport(
@@ -669,38 +665,22 @@ export const MobileKeyboardViewport = {
   },
 } satisfies Story;
 
-export const MobileKeyboardDocumentScroll = {
+export const MobileKeyboardTouchFocus = {
   ...MobileKeyboardDemo,
   globals: { viewport: { value: "mobile1", isRotated: false } },
   beforeEach: () => {
-    const visual = new SimulatedVisualViewport();
-    const restoreVisual = replaceVisualViewport(visual);
-    const scrollY = Object.getOwnPropertyDescriptor(window, "scrollY");
-    const scrollTo = Object.getOwnPropertyDescriptor(window, "scrollTo");
-    Object.defineProperty(window, "scrollY", {
+    const restoreVisual = replaceVisualViewport(new SimulatedVisualViewport());
+    const userAgent = Object.getOwnPropertyDescriptor(navigator, "userAgent");
+    Object.defineProperty(navigator, "userAgent", {
       configurable: true,
-      get: () => visual.documentScroll,
+      value: "iPhone",
     });
-    window.scrollTo = (...args: unknown[]) => {
-      visual.resetCalls.push(args);
-      if (visual.recoverOnReset) {
-        visual.height = document.documentElement.clientHeight;
-        visual.offsetTop = 0;
-        visual.pageTop = 0;
-        visual.documentScroll = 0;
-      }
-    };
     return () => {
       restoreVisual();
-      if (scrollTo) {
-        Object.defineProperty(window, "scrollTo", scrollTo);
+      if (userAgent) {
+        Object.defineProperty(navigator, "userAgent", userAgent);
       } else {
-        Reflect.deleteProperty(window, "scrollTo");
-      }
-      if (scrollY) {
-        Object.defineProperty(window, "scrollY", scrollY);
-      } else {
-        Reflect.deleteProperty(window, "scrollY");
+        Reflect.deleteProperty(navigator, "userAgent");
       }
     };
   },
@@ -709,64 +689,99 @@ export const MobileKeyboardDocumentScroll = {
       name: "Chat message",
     });
     const visual = window.visualViewport;
-    if (!(visual instanceof SimulatedVisualViewport)) {
-      throw new Error("Expected the simulated visual viewport.");
+    if (
+      !(visual instanceof SimulatedVisualViewport) ||
+      !(input instanceof HTMLTextAreaElement)
+    ) {
+      throw new Error("Expected the composer and simulated visual viewport.");
     }
     const layoutHeight = document.documentElement.clientHeight;
     visual.height = layoutHeight;
-    const resetArgs = [{ top: 0, left: 0, behavior: "instant" }];
-    const heightProperty = "--contained-visual-viewport-height";
-    const fitHistory: string[] = [];
-    const mutations = new MutationObserver((records) => {
-      for (const record of records) {
-        if (record.oldValue?.includes(heightProperty)) {
-          fitHistory.push(record.oldValue);
+    const body = document.body;
+    const focusProperty = Object.getOwnPropertyDescriptor(input, "focus");
+    const focus = input.focus.bind(input);
+    let focusWithoutScroll = 0;
+    Object.defineProperty(input, "focus", {
+      configurable: true,
+      value: (options?: FocusOptions): void => {
+        if (options?.preventScroll) {
+          focusWithoutScroll++;
         }
-      }
-      fitHistory.push(document.body.style.getPropertyValue(heightProperty));
+        focus(options);
+      },
     });
-    mutations.observe(document.body, {
-      attributes: true,
-      attributeFilter: ["style"],
-      attributeOldValue: true,
-    });
-
-    const reportRootScroll = (offsetTop: number): void => {
-      visual.documentScroll = 76;
-      visual.pageTop = visual.documentScroll;
-      visual.height = layoutHeight - visual.pageTop;
-      visual.offsetTop = offsetTop;
-      window.dispatchEvent(new Event("scroll"));
+    const animateProperty = Object.getOwnPropertyDescriptor(body, "animate");
+    const animate = body.animate.bind(body);
+    const animations: Animation[] = [];
+    body.animate = (keyframes, options) => {
+      const animation = animate(keyframes, options);
+      animation.pause();
+      animations.push(animation);
+      return animation;
     };
 
-    try {
-      for (const [index, offsetTop] of [0, 76].entries()) {
-        await userEvent.click(input);
-        reportRootScroll(offsetTop);
-        await waitFor(() => expect(visual.resetCalls).toHaveLength(index + 1));
-        await expect(visual.resetCalls[index]).toEqual(resetArgs);
-        await expect(visual.documentScroll).toBe(0);
-        await expect(input).toHaveFocus();
-        input.blur();
-      }
-      await expect(fitHistory.filter(Boolean)).toEqual([]);
-
-      // If the scroll request is ignored, fit once without fighting WebKit.
-      await userEvent.click(input);
-      visual.recoverOnReset = false;
-      reportRootScroll(76);
-      await waitFor(() =>
-        expect(document.body.style.getPropertyValue(heightProperty)).toBe(
-          `${visual.height}px`,
-        ),
+    const start = new Touch({ identifier: 1, target: input, clientX: 10 });
+    const dragEnd = new Touch({ identifier: 1, target: input, clientX: 30 });
+    const sendTouch = (
+      type: "touchstart" | "touchend",
+      touch: Touch,
+    ): boolean =>
+      input.dispatchEvent(
+        new TouchEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          touches: type === "touchstart" ? [touch] : [],
+          changedTouches: [touch],
+        }),
       );
-      await expect(visual.resetCalls).toEqual([
-        resetArgs,
-        resetArgs,
-        resetArgs,
-      ]);
+
+    try {
+      sendTouch("touchstart", start);
+      await expect(sendTouch("touchend", dragEnd)).toBe(true);
+      await expect(focusWithoutScroll).toBe(0);
+      sendTouch("touchstart", start);
+      await expect(sendTouch("touchend", start)).toBe(false);
+      await expect(input).toHaveFocus();
+      await expect(focusWithoutScroll).toBe(1);
+      sendTouch("touchstart", start);
+      await expect(sendTouch("touchend", start)).toBe(true);
+      await expect(focusWithoutScroll).toBe(1);
+
+      visual.height = Math.round(layoutHeight * 0.6);
+      visual.dispatchEvent(new Event("resize"));
+      await waitFor(() => expect(animations.length).toBe(1));
+      const resizeAnimation = animations.at(0);
+      if (!resizeAnimation) {
+        throw new Error("Expected a keyboard resize animation.");
+      }
+      resizeAnimation.currentTime = 40;
+      const intermediate = body.getBoundingClientRect().height;
+      await expect(intermediate).toBeGreaterThan(visual.height);
+      await expect(intermediate).toBeLessThan(layoutHeight);
+      resizeAnimation.finish();
+      await expect(body.getBoundingClientRect().height).toBe(visual.height);
+      await expect(window.scrollY).toBe(0);
+
+      await userEvent.type(input, "A draft with a caret position");
+      input.blur();
+      sendTouch("touchstart", start);
+      await expect(sendTouch("touchend", start)).toBe(true);
+      await expect(input).toHaveFocus();
+      await expect(focusWithoutScroll).toBe(2);
     } finally {
-      mutations.disconnect();
+      for (const animation of animations) {
+        animation.cancel();
+      }
+      if (focusProperty) {
+        Object.defineProperty(input, "focus", focusProperty);
+      } else {
+        Reflect.deleteProperty(input, "focus");
+      }
+      if (animateProperty) {
+        Object.defineProperty(body, "animate", animateProperty);
+      } else {
+        Reflect.deleteProperty(body, "animate");
+      }
     }
   },
 } satisfies Story;
