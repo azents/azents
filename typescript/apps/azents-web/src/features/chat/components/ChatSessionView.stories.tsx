@@ -548,29 +548,251 @@ export const MobileKeyboardDemo = {
   },
 } satisfies Story;
 
+class SimulatedVisualViewport extends EventTarget {
+  height = document.documentElement.clientHeight;
+  offsetTop = 0;
+  scale = 1;
+}
+
+function replaceVisualViewport(
+  value: SimulatedVisualViewport | null,
+): () => void {
+  const descriptor = Object.getOwnPropertyDescriptor(window, "visualViewport");
+  Object.defineProperty(window, "visualViewport", {
+    configurable: true,
+    value,
+  });
+  return () => {
+    if (descriptor) {
+      Object.defineProperty(window, "visualViewport", descriptor);
+    } else {
+      Reflect.deleteProperty(window, "visualViewport");
+    }
+  };
+}
+
+export const MobileKeyboardViewport = {
+  ...MobileKeyboardDemo,
+  globals: { viewport: { value: "mobile1", isRotated: false } },
+  beforeEach: () => replaceVisualViewport(new SimulatedVisualViewport()),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const composer = canvas.getByRole("textbox", { name: "Chat message" });
+    const frame = canvasElement.querySelector(
+      "[data-scroll-contained-viewport]",
+    );
+    const overlay = canvasElement.querySelector("[data-chat-composer-overlay]");
+    const visual = window.visualViewport;
+    if (
+      !(frame instanceof HTMLElement) ||
+      !(overlay instanceof HTMLElement) ||
+      !(visual instanceof SimulatedVisualViewport)
+    ) {
+      throw new Error(
+        "Expected the chat frame, composer and simulated viewport.",
+      );
+    }
+    const original = frame.getBoundingClientRect();
+    const layoutHeight = document.documentElement.clientHeight;
+    visual.height = layoutHeight;
+
+    const expectBounds = async (top: number, height: number): Promise<void> => {
+      await waitFor(async () => {
+        await expect(frame.getBoundingClientRect().top).toBeCloseTo(top, 0);
+        await expect(frame.getBoundingClientRect().height).toBeCloseTo(
+          height,
+          0,
+        );
+        await expect(overlay.getBoundingClientRect().bottom).toBeCloseTo(
+          top + height,
+          0,
+        );
+      });
+    };
+
+    await userEvent.click(composer);
+    await expect(composer).toHaveFocus();
+    await expectBounds(original.top, original.height);
+
+    // Simulate Safari shrinking and then panning the visual viewport while
+    // leaving the layout viewport unchanged.
+    visual.height = Math.round(layoutHeight * 0.6);
+    visual.dispatchEvent(new Event("resize"));
+    await expectBounds(0, visual.height);
+    visual.offsetTop = Math.round(layoutHeight * 0.18);
+    visual.dispatchEvent(new Event("scroll"));
+    await expectBounds(visual.offsetTop, visual.height);
+    await expect(document.documentElement.clientHeight).toBe(layoutHeight);
+    await expect(composer).toHaveFocus();
+
+    visual.scale = 1.5;
+    visual.dispatchEvent(new Event("resize"));
+    await expectBounds(original.top, original.height);
+    visual.scale = 1;
+    visual.dispatchEvent(new Event("resize"));
+    await expectBounds(visual.offsetTop, visual.height);
+
+    // The keyboard can be dismissed without blurring the textarea.
+    visual.offsetTop = 0;
+    visual.height = layoutHeight;
+    visual.dispatchEvent(new Event("resize"));
+    await expectBounds(original.top, original.height);
+    await expect(composer).toHaveFocus();
+
+    visual.height = Math.round(layoutHeight * 0.6);
+    visual.dispatchEvent(new Event("resize"));
+    await expectBounds(0, visual.height);
+    const model = canvas.getByRole("button", { name: "Model" });
+    const pointer = userEvent.setup();
+    await pointer.pointer({ target: model, keys: "[MouseLeft>]" });
+    await expect(composer).not.toHaveFocus();
+    // Blurring on pointer down must not move the button before release.
+    await expectBounds(0, visual.height);
+    await pointer.pointer({ target: model, keys: "[/MouseLeft]" });
+    await waitFor(() =>
+      expect(
+        within(document.body).getByRole("dialog", { name: "Model" }),
+      ).toBeVisible(),
+    );
+    visual.height = layoutHeight;
+    visual.dispatchEvent(new Event("resize"));
+    await expectBounds(original.top, original.height);
+    // A later change without composer focus must not start tracking again.
+    visual.offsetTop = Math.round(layoutHeight * 0.18);
+    visual.height = Math.round(layoutHeight * 0.6);
+    visual.dispatchEvent(new Event("resize"));
+    await expectBounds(original.top, original.height);
+  },
+} satisfies Story;
+
+export const MobileKeyboardTouchFocus = {
+  ...MobileKeyboardDemo,
+  globals: { viewport: { value: "mobile1", isRotated: false } },
+  beforeEach: () => {
+    const restoreVisual = replaceVisualViewport(new SimulatedVisualViewport());
+    const userAgent = Object.getOwnPropertyDescriptor(navigator, "userAgent");
+    Object.defineProperty(navigator, "userAgent", {
+      configurable: true,
+      value: "iPhone",
+    });
+    return () => {
+      restoreVisual();
+      if (userAgent) {
+        Object.defineProperty(navigator, "userAgent", userAgent);
+      } else {
+        Reflect.deleteProperty(navigator, "userAgent");
+      }
+    };
+  },
+  play: async ({ canvasElement }) => {
+    const input = within(canvasElement).getByRole("textbox", {
+      name: "Chat message",
+    });
+    const visual = window.visualViewport;
+    if (
+      !(visual instanceof SimulatedVisualViewport) ||
+      !(input instanceof HTMLTextAreaElement)
+    ) {
+      throw new Error("Expected the composer and simulated visual viewport.");
+    }
+    const layoutHeight = document.documentElement.clientHeight;
+    visual.height = layoutHeight;
+    const body = document.body;
+    const focusProperty = Object.getOwnPropertyDescriptor(input, "focus");
+    const focus = input.focus.bind(input);
+    let focusWithoutScroll = 0;
+    Object.defineProperty(input, "focus", {
+      configurable: true,
+      value: (options?: FocusOptions): void => {
+        if (options?.preventScroll) {
+          focusWithoutScroll++;
+        }
+        focus(options);
+      },
+    });
+    const animateProperty = Object.getOwnPropertyDescriptor(body, "animate");
+    const animate = body.animate.bind(body);
+    const animations: Animation[] = [];
+    body.animate = (keyframes, options) => {
+      const animation = animate(keyframes, options);
+      animation.pause();
+      animations.push(animation);
+      return animation;
+    };
+
+    const start = new Touch({ identifier: 1, target: input, clientX: 10 });
+    const dragEnd = new Touch({ identifier: 1, target: input, clientX: 30 });
+    const sendTouch = (
+      type: "touchstart" | "touchend",
+      touch: Touch,
+    ): boolean =>
+      input.dispatchEvent(
+        new TouchEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          touches: type === "touchstart" ? [touch] : [],
+          changedTouches: [touch],
+        }),
+      );
+
+    try {
+      sendTouch("touchstart", start);
+      await expect(sendTouch("touchend", dragEnd)).toBe(true);
+      await expect(focusWithoutScroll).toBe(0);
+      sendTouch("touchstart", start);
+      await expect(sendTouch("touchend", start)).toBe(false);
+      await expect(input).toHaveFocus();
+      await expect(focusWithoutScroll).toBe(1);
+      sendTouch("touchstart", start);
+      await expect(sendTouch("touchend", start)).toBe(true);
+      await expect(focusWithoutScroll).toBe(1);
+
+      visual.height = Math.round(layoutHeight * 0.6);
+      visual.dispatchEvent(new Event("resize"));
+      await waitFor(() => expect(animations.length).toBe(1));
+      const resizeAnimation = animations.at(0);
+      if (!resizeAnimation) {
+        throw new Error("Expected a keyboard resize animation.");
+      }
+      resizeAnimation.currentTime = 40;
+      const intermediate = body.getBoundingClientRect().height;
+      await expect(intermediate).toBeGreaterThan(visual.height);
+      await expect(intermediate).toBeLessThan(layoutHeight);
+      resizeAnimation.finish();
+      await expect(body.getBoundingClientRect().height).toBe(visual.height);
+      await expect(window.scrollY).toBe(0);
+
+      await userEvent.type(input, "A draft with a caret position");
+      input.blur();
+      sendTouch("touchstart", start);
+      await expect(sendTouch("touchend", start)).toBe(true);
+      await expect(input).toHaveFocus();
+      await expect(focusWithoutScroll).toBe(2);
+    } finally {
+      for (const animation of animations) {
+        animation.cancel();
+      }
+      if (focusProperty) {
+        Object.defineProperty(input, "focus", focusProperty);
+      } else {
+        Reflect.deleteProperty(input, "focus");
+      }
+      if (animateProperty) {
+        Object.defineProperty(body, "animate", animateProperty);
+      } else {
+        Reflect.deleteProperty(body, "animate");
+      }
+    }
+  },
+} satisfies Story;
+
 export const OverlayWithoutVisualViewport = {
   ...MobileKeyboardDemo,
   args: {
     ...MobileKeyboardDemo.args,
     headerSession: { ...session, title: "Composer overlay · no viewport API" },
   },
-  beforeEach: () => {
-    const descriptor = Object.getOwnPropertyDescriptor(
-      window,
-      "visualViewport",
-    );
-    Object.defineProperty(window, "visualViewport", {
-      configurable: true,
-      value: null,
-    });
-    return () => {
-      if (descriptor) {
-        Object.defineProperty(window, "visualViewport", descriptor);
-      } else {
-        Reflect.deleteProperty(window, "visualViewport");
-      }
-    };
-  },
+  beforeEach: () => replaceVisualViewport(null),
   play: async ({ canvasElement }) => {
     await expect(window.visualViewport).toBeNull();
     const overlay = canvasElement.querySelector("[data-chat-composer-overlay]");

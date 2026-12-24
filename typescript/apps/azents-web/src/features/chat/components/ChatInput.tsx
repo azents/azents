@@ -1090,6 +1090,7 @@ export const ChatInput = memo(function ChatInput({
               id={messageInputId}
               ref={textareaRef}
               name="chat-message"
+              data-fit-visual-viewport
               inputMode="text"
               autoCorrect="on"
               autoCapitalize="sentences"

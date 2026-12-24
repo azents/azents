@@ -1,3 +1,6 @@
+"use client";
+
+import { useScrollContainedViewport } from "@/shared/containers/useScrollContainedViewport";
 import classes from "./ScrollContainedViewport.module.css";
 import type { ReactElement, ReactNode } from "react";
 
@@ -7,8 +10,13 @@ export function ScrollContainedViewport({
 }: {
   children: ReactNode;
 }): ReactElement {
+  const viewportRef = useScrollContainedViewport();
   return (
-    <div className={classes.viewport} data-scroll-contained-viewport>
+    <div
+      ref={viewportRef}
+      className={classes.viewport}
+      data-scroll-contained-viewport
+    >
       {children}
     </div>
   );

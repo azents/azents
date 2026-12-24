@@ -25,9 +25,8 @@ and Agent content inherit its height. Leaving the chat route removes that contai
 settings and directory pages keep their ordinary document scrolling. Non-scrolling chat
 surfaces permit pinch zoom but do not initiate vertical touch panning. The native timeline
 and draft content scrollers explicitly permit vertical panning and pinch zoom. Native
-textarea editing, multiline scrolling and selection remain unchanged. This boundary uses
-CSS `touch-action`, not keyboard-height calculations, viewport-offset correction, forced
-focus/scroll, gesture event cancellation or a JavaScript document scroll lock.
+textarea editing, multiline scrolling and selection remain unchanged once the input is
+focused. Touch panning ownership uses CSS `touch-action`.
 
 Concrete-session composers float over the conversation in a separate layer anchored to
 the chat column's lower edge. The surrounding layer is transparent and lets pointer
@@ -39,15 +38,22 @@ the conversation's scroll viewport. Conversation items remain fully opaque above
 edge and fade linearly to transparent at the card's bottom edge. This alpha mask affects
 only the timeline, not the composer or scrollbar. The track and mask boundaries follow
 the measured card height as multiline input, attachments or composer status change.
-The layout does not track `VisualViewport` or infer keyboard geometry. Draft screens
-retain their native bottom composer and independently scrollable setup content.
+Draft screens retain their bottom composer and independently scrollable setup content.
 
 Both chat routes request `interactive-widget=resizes-content` viewport behavior so
-supporting browsers resize the layout with the on-screen keyboard. Browsers that do not
-support this directive retain their native keyboard viewport behavior. This does not
-register an OS keyboard accessory. Safari and embedded WebKit may still pan the native
-viewport or expose a keyboard-related bottom gap despite document containment; this
-layout does not guarantee suppression of that browser behavior.
+supporting browsers resize the layout with the on-screen keyboard. While the composer
+is focused, if the unzoomed visual viewport is shorter than the layout viewport
+(as on Safari with the keyboard open), the fixed chat frame fits the visual
+viewport's top and height. On iOS, a short single-finger tap on the unfocused
+composer requests focus without automatic scrolling. Drags, long presses, and
+taps into the already focused composer keep their native behavior. Abrupt height
+changes after that tap ease briefly between measured heights unless reduced motion
+is enabled. The chat does not reset document scroll. The header and composer stay at the visible edges
+while the conversation or draft setup scrolls inside the frame. Once fitted,
+the frame tracks the unzoomed viewport until it recovers, even if the composer
+loses focus. This keeps composer controls from moving mid-tap. Browsers without
+`VisualViewport`, browsers already resizing the layout, and pinch zoom keep their
+native layout behavior. No OS keyboard accessory is registered.
 
 ## Markdown rendering
 
