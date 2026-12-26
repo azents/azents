@@ -80,15 +80,21 @@ provider-specific, and transport limits remain independently enforced.
    API and Next routes carry metadata only and provide no multipart/body-relay fallback.
    Finalize verifies native size/checksum evidence, copies ingress into an immutable
    product object, and atomically commits attachment metadata after reauthorization.
-3. Successful upload creates only the user-facing Exchange attachment. The upload response does not expose a client-owned FilePart.
+3. Successful browser upload publishes an Agent-scoped Exchange attachment
+   (and its generated preview, when available). The browser prepare/finalize
+   API is Agent-scoped even when opened from an existing chat. It neither
+   binds the upload to a Session root nor returns a FilePart.
 4. Input acceptance stores and claims the attachment URI for the resolved Session
    root. Before FIFO promotion, the worker resolves trusted attachment metadata outside
    the database lock and checks the separate model-input budget: 1,000,000 bytes for
    non-images and 20 MiB for image processing. An over-budget attachment remains
    available for download/import with a bounded model-input warning, without opening
-   its complete original or creating a ModelFile. An eligible attachment may create a
-   ModelFile and FilePart using the existing normalization. Deferred action inputs skip
-   this preparation, and stale, failed, or cancelled promotion marks any newly created
+   its complete original or creating a ModelFile. For an eligible attachment,
+   promotion may create a ModelFile and FilePart under the active Run's
+   resource authority. An attachment whose bytes are unavailable or whose
+   ModelFile cannot be created can still be recorded without a FilePart.
+   Deferred action inputs skip this preparation. Stale, failed, or cancelled
+   promotion marks any newly created
    ModelFiles deleted for lifecycle cleanup.
 5. Attachment and any materialized FilePart remain independent snapshots in the
    durable user event. The Attachment supports preview, download, and Runtime import;
@@ -120,9 +126,9 @@ Expiry, authorization loss, and failures retain durable cleanup obligations.
 Retained operation records give scheduler repair enough authority to remove unowned
 ingress/prepared objects without deleting an already committed attachment.
 
-An ExchangeFile created for a concrete session is bound immediately to that session's root
-`SessionAgent` retention unit. Files uploaded before a new root exists remain unbound until the first
-input is accepted. Input acceptance atomically claims every referenced source and generated preview
+Explicit Session-scoped ExchangeFile creation binds the file immediately to
+that Session's root `SessionAgent` retention unit. Browser chat uploads instead
+remain unbound until first accepted as input. Input acceptance atomically claims every referenced source and generated preview
 row for the resolved root in the same transaction as the InputBuffer write. Claim rejects missing,
 expired, unavailable, cross-workspace, cross-Agent, and already-owned-by-another-root files; a failed
 claim rolls back the input. Once bound, metadata resolution, download, `import_file`, and model-input
