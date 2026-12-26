@@ -1,14 +1,15 @@
 {
   "change_checkpoint": {
-    "checked_at": "2026-12-12T15:10:55Z",
+    "checked_at": "2026-12-26T15:13:40Z",
     "checked_ruleset_revisions": [
+      "1a20f0b0040f5867251874f2f51afde1051e59c29a1aea59650e93daeb66ce9d",
       "1d067a0bb3a3188458067a5f54711c4479ee82b90521a3a266174802290db720",
       "6d3a3bafea19886f6349ad8fbc162b1a37f3fd7dafa6118e96852f0f7fd800e1",
       "a17cf7d88595dc5ac405abbff7fd713dd139c90ec09c0e87131f53bec14f7f8c",
       "ce4ed60d01f8f4493abdc5e541c07f524f0511ffeab06c8e6fca47ed03366709",
       "dee40c24e2143112ee9589d8a267ff5294a635bdc89b2dfd91e79cd31396b1b7"
     ],
-    "checked_through_commit": "25bffcb3336f8a2d5023edd9f801048e3190119e"
+    "checked_through_commit": "920666790846201f3453203d441c0e26e5e7ce87"
   },
   "ranges": {
     ".::bucket-1-of-8": {
@@ -687,24 +688,24 @@
       "checked_through_commit": "25bffcb3336f8a2d5023edd9f801048e3190119e"
     },
     "python/libs/azents-runtime-control/**::bucket-5-of-8": {
-      "checked_at": "2026-10-09T22:28:59Z",
-      "checked_ruleset_revision": "03a79b1cb3b0cd3fab3981885c9ee35e3094d6ee83a993eda8955c559bc5a525",
-      "checked_through_commit": "b4c5da2ec6540b2aea5a884a7eaf28636f1a5937"
+      "checked_at": "2026-12-26T15:13:40Z",
+      "checked_ruleset_revision": "1d067a0bb3a3188458067a5f54711c4479ee82b90521a3a266174802290db720",
+      "checked_through_commit": "920666790846201f3453203d441c0e26e5e7ce87"
     },
     "python/libs/azents-runtime-control/**::bucket-6-of-8": {
-      "checked_at": "2026-10-11T22:10:55Z",
-      "checked_ruleset_revision": "03a79b1cb3b0cd3fab3981885c9ee35e3094d6ee83a993eda8955c559bc5a525",
-      "checked_through_commit": "25517e3d8c60dc0d8029f9bac5f4a7ebda1be51d"
+      "checked_at": "2026-12-26T15:13:40Z",
+      "checked_ruleset_revision": "1d067a0bb3a3188458067a5f54711c4479ee82b90521a3a266174802290db720",
+      "checked_through_commit": "920666790846201f3453203d441c0e26e5e7ce87"
     },
     "python/libs/azents-runtime-control/**::bucket-7-of-8": {
-      "checked_at": "2026-10-11T22:10:55Z",
-      "checked_ruleset_revision": "03a79b1cb3b0cd3fab3981885c9ee35e3094d6ee83a993eda8955c559bc5a525",
-      "checked_through_commit": "25517e3d8c60dc0d8029f9bac5f4a7ebda1be51d"
+      "checked_at": "2026-12-26T15:13:40Z",
+      "checked_ruleset_revision": "1d067a0bb3a3188458067a5f54711c4479ee82b90521a3a266174802290db720",
+      "checked_through_commit": "920666790846201f3453203d441c0e26e5e7ce87"
     },
     "python/libs/azents-runtime-control/**::bucket-8-of-8": {
-      "checked_at": "2026-10-11T22:10:55Z",
-      "checked_ruleset_revision": "03a79b1cb3b0cd3fab3981885c9ee35e3094d6ee83a993eda8955c559bc5a525",
-      "checked_through_commit": "25517e3d8c60dc0d8029f9bac5f4a7ebda1be51d"
+      "checked_at": "2026-12-26T15:13:40Z",
+      "checked_ruleset_revision": "1d067a0bb3a3188458067a5f54711c4479ee82b90521a3a266174802290db720",
+      "checked_through_commit": "920666790846201f3453203d441c0e26e5e7ce87"
     },
     "scripts/**::bucket-1-of-8": {
       "checked_at": "2026-10-18T22:23:55Z",
@@ -722,19 +723,19 @@
       "checked_through_commit": "78a0b5a23e2eea09ddf4d073cc1317484f237da3"
     },
     "scripts/**::bucket-5-of-8": {
-      "checked_at": "2026-10-11T22:10:55Z",
-      "checked_ruleset_revision": "62f8502dfaead68e71a6667c5d096e57071fa99d0d528840ea2505268d711835",
-      "checked_through_commit": "25517e3d8c60dc0d8029f9bac5f4a7ebda1be51d"
+      "checked_at": "2026-12-26T15:13:40Z",
+      "checked_ruleset_revision": "dee40c24e2143112ee9589d8a267ff5294a635bdc89b2dfd91e79cd31396b1b7",
+      "checked_through_commit": "920666790846201f3453203d441c0e26e5e7ce87"
     },
     "scripts/**::bucket-6-of-8": {
-      "checked_at": "2026-10-11T22:10:55Z",
-      "checked_ruleset_revision": "62f8502dfaead68e71a6667c5d096e57071fa99d0d528840ea2505268d711835",
-      "checked_through_commit": "25517e3d8c60dc0d8029f9bac5f4a7ebda1be51d"
+      "checked_at": "2026-12-26T15:13:40Z",
+      "checked_ruleset_revision": "dee40c24e2143112ee9589d8a267ff5294a635bdc89b2dfd91e79cd31396b1b7",
+      "checked_through_commit": "920666790846201f3453203d441c0e26e5e7ce87"
     },
     "scripts/**::bucket-7-of-8": {
-      "checked_at": "2026-10-11T22:10:55Z",
-      "checked_ruleset_revision": "62f8502dfaead68e71a6667c5d096e57071fa99d0d528840ea2505268d711835",
-      "checked_through_commit": "25517e3d8c60dc0d8029f9bac5f4a7ebda1be51d"
+      "checked_at": "2026-12-26T15:13:40Z",
+      "checked_ruleset_revision": "dee40c24e2143112ee9589d8a267ff5294a635bdc89b2dfd91e79cd31396b1b7",
+      "checked_through_commit": "920666790846201f3453203d441c0e26e5e7ce87"
     },
     "scripts/**::bucket-8-of-8": {
       "checked_at": "2026-10-16T22:18:44Z",
@@ -1048,58 +1049,6 @@
     }
   },
   "rulesets": {
-    "03a79b1cb3b0cd3fab3981885c9ee35e3094d6ee83a993eda8955c559bc5a525": [
-      ".claude/conventions/global/avoid-oppositional-negative-rewrites.md",
-      ".claude/conventions/global/comments-and-docstrings-in-english.md",
-      ".claude/conventions/global/decode-json-into-typed-payloads.md",
-      ".claude/conventions/global/dependency-updates-without-overrides.md",
-      ".claude/conventions/global/deterministic-test-synchronization.md",
-      ".claude/conventions/global/diagrams-in-mermaid.md",
-      ".claude/conventions/global/load-tests-as-reports.md",
-      ".claude/conventions/global/patch-null-means-set-null.md",
-      ".claude/conventions/global/prefer-supported-external-service-sdks.md",
-      ".claude/conventions/global/redis-optional-no-ha.md",
-      ".claude/conventions/global/runner-reported-agent-workspace.md",
-      ".claude/conventions/global/stacked-pr-rebase-script.md",
-      ".claude/conventions/global/user-facing-text-in-english.md",
-      ".claude/conventions/global/worktree-rebase-origin-main.md",
-      ".claude/conventions/python/alembic-revision-only.md",
-      ".claude/conventions/python/apps-depend-on-libs-only.md",
-      ".claude/conventions/python/avoid-underscore-dependency-fields.md",
-      ".claude/conventions/python/bind-extra-for-shared-log-context.md",
-      ".claude/conventions/python/boolean-no-is-prefix.md",
-      ".claude/conventions/python/cancellederror-separately.md",
-      ".claude/conventions/python/catch-narrowest-exception.md",
-      ".claude/conventions/python/dedent-llm-prompts.md",
-      ".claude/conventions/python/dependency-injection-no-singletons.md",
-      ".claude/conventions/python/dependency-injection-over-post-init.md",
-      ".claude/conventions/python/dependency-version-pin.md",
-      ".claude/conventions/python/engine-changes-all-lowerers.md",
-      ".claude/conventions/python/exhaustive-union-match.md",
-      ".claude/conventions/python/explicit-named-indexes.md",
-      ".claude/conventions/python/import-from-defining-module.md",
-      ".claude/conventions/python/layered-architecture-no-skip.md",
-      ".claude/conventions/python/linear-migration-chain.md",
-      ".claude/conventions/python/llm-tool-schema-compatibility.md",
-      ".claude/conventions/python/log-errors-once.md",
-      ".claude/conventions/python/logger-exception-for-errors.md",
-      ".claude/conventions/python/never-discard-exceptions.md",
-      ".claude/conventions/python/no-empty-value-defaults.md",
-      ".claude/conventions/python/no-explicit-5xx-http-exception.md",
-      ".claude/conventions/python/no-getattr-setattr-type-bypass.md",
-      ".claude/conventions/python/postgres-enum-types.md",
-      ".claude/conventions/python/rdb-index-constants.md",
-      ".claude/conventions/python/required-new-fields.md",
-      ".claude/conventions/python/sphinx-style-docstrings.md",
-      ".claude/conventions/python/structured-logging-extra.md",
-      ".claude/conventions/python/structured-multi-field-returns.md",
-      ".claude/conventions/python/timezone-aware-datetimes.md",
-      ".claude/conventions/python/toolkit-prompt-placement.md",
-      ".claude/conventions/python/transaction-db-operations-only.md",
-      ".claude/conventions/python/transparent-error-handling.md",
-      ".claude/conventions/python/type-safety-order.md",
-      ".claude/conventions/python/typeddict-for-update-apis.md"
-    ],
     "1a20f0b0040f5867251874f2f51afde1051e59c29a1aea59650e93daeb66ce9d": [
       ".claude/conventions/github-actions/pin-actions-to-commit-hash.md",
       ".claude/conventions/global/avoid-oppositional-negative-rewrites.md",
@@ -1170,22 +1119,6 @@
       ".claude/conventions/python/transparent-error-handling.md",
       ".claude/conventions/python/type-safety-order.md",
       ".claude/conventions/python/typeddict-for-update-apis.md"
-    ],
-    "62f8502dfaead68e71a6667c5d096e57071fa99d0d528840ea2505268d711835": [
-      ".claude/conventions/global/avoid-oppositional-negative-rewrites.md",
-      ".claude/conventions/global/comments-and-docstrings-in-english.md",
-      ".claude/conventions/global/decode-json-into-typed-payloads.md",
-      ".claude/conventions/global/dependency-updates-without-overrides.md",
-      ".claude/conventions/global/deterministic-test-synchronization.md",
-      ".claude/conventions/global/diagrams-in-mermaid.md",
-      ".claude/conventions/global/load-tests-as-reports.md",
-      ".claude/conventions/global/patch-null-means-set-null.md",
-      ".claude/conventions/global/prefer-supported-external-service-sdks.md",
-      ".claude/conventions/global/redis-optional-no-ha.md",
-      ".claude/conventions/global/runner-reported-agent-workspace.md",
-      ".claude/conventions/global/stacked-pr-rebase-script.md",
-      ".claude/conventions/global/user-facing-text-in-english.md",
-      ".claude/conventions/global/worktree-rebase-origin-main.md"
     ],
     "6d3a3bafea19886f6349ad8fbc162b1a37f3fd7dafa6118e96852f0f7fd800e1": [
       ".claude/conventions/backend/schema-dependencies-in-living-specs.md",
