@@ -521,6 +521,28 @@ Reset is the only non-terminal command that may delete and recreate the PVC cont
 delete removes the PVC without recreating it. Stop/restart/recover and ordinary recreation must not
 delete the PVC.
 
+### Kubernetes Runner Credential
+
+The Kubernetes Provider creates its own namespaced Secret for the Runtime's
+current Runner credential. The Runner container uses a required `secretKeyRef`;
+the Pod specification and the engine sidecar do not contain the credential.
+The Provider reuses its existing namespaced Secret permissions. Workload
+inspection does not require permission to read Secrets.
+
+The Provider verifies the Secret's Runtime, Provider, Agent, Workspace, and
+desired-generation labels before reuse or removal. The Secret is immutable;
+the Provider creates it before the Pod and does not overwrite a Secret owned
+by another Runtime or a newer generation. Replacing an older credential for
+start waits until the previous Pod is absent. Stop, restart, reset, and terminal
+deletion clean up the execution credential, independently of Workspace
+retention. Terminal acknowledgement waits for the Secret to be absent.
+
+Provider rollout does not rewrite an existing Pod's immutable environment.
+To migrate an existing Pod and invalidate its previous credential, first
+deploy the fixed Provider, then use the targeted Runtime Restart flow, which
+advances the desired generation and preserves the Workspace PVC. A plain Pod
+deletion or a Provider deployment restart alone is not credential revocation.
+
 The Runtime Profile topology is typed Provider infrastructure, not arbitrary Pod input. A Profile
 without DinD contains only the unprivileged Runner. A DinD-enabled Profile adds one
 privileged DIND sidecar and mounts its Runtime-private Unix socket read-only into the Runner. There

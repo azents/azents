@@ -32,11 +32,19 @@ class ObjectMeta:
 
 
 @dataclasses.dataclass(frozen=True)
+class SecretKeyReference:
+    """Required key in a namespaced Kubernetes Secret."""
+
+    name: str
+    key: str
+
+
+@dataclasses.dataclass(frozen=True)
 class EnvVar:
     """Container environment variable."""
 
     name: str
-    value: str
+    value: str | SecretKeyReference
 
 
 @dataclasses.dataclass(frozen=True)
@@ -341,9 +349,10 @@ class SecretResource:
     """Provider-owned Kubernetes Secret with opaque byte values."""
 
     metadata: ObjectMeta
-    data: Mapping[str, bytes]
+    data: Mapping[str, bytes] = dataclasses.field(repr=False)
     secret_type: str
     immutable: bool | None
+    resource_version: str | None = dataclasses.field(default=None, compare=False)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -561,7 +570,17 @@ class KubernetesApi(Protocol):
         """Create or replace a Secret."""
         ...
 
-    async def delete_secret(self, name: str, namespace: str) -> None:
+    async def create_secret(self, secret: SecretResource) -> None:
+        """Create a Secret without adopting an object that already has its name."""
+        ...
+
+    async def delete_secret(
+        self,
+        name: str,
+        namespace: str,
+        *,
+        resource_version: str | None = None,
+    ) -> None:
         """Delete a Secret when present."""
         ...
 

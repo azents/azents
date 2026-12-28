@@ -43,6 +43,7 @@ from azents_runtime_provider_kubernetes.kubernetes_api import (
     PodSpec,
     Probe,
     SeccompProfile,
+    SecretKeyReference,
     SecretResource,
     SecretVolume,
     ServicePort,
@@ -153,6 +154,30 @@ def test_pod_manifest_omits_container_resources_when_unset() -> None:
 
     container = manifest["spec"]["containers"][0]
     assert "resources" not in container
+
+
+def test_pod_manifest_round_trips_a_required_secret_reference() -> None:
+    pod = _pod(resources=None)
+    runner = dataclasses.replace(
+        pod.spec.containers[0],
+        env=(
+            EnvVar("EXAMPLE_TOKEN", SecretKeyReference("runner-credential", "token")),
+        ),
+    )
+    pod = dataclasses.replace(
+        pod, spec=dataclasses.replace(pod.spec, containers=(runner,))
+    )
+    manifest = pod_manifest(pod)
+
+    assert manifest["spec"]["containers"][0]["env"] == [
+        {
+            "name": "EXAMPLE_TOKEN",
+            "valueFrom": {
+                "secretKeyRef": {"name": "runner-credential", "key": "token"}
+            },
+        }
+    ]
+    assert pod_resource(manifest).spec.containers[0].env == runner.env
 
 
 def test_pod_manifest_preserves_generic_resource_requirements() -> None:
@@ -721,6 +746,23 @@ def test_secret_resource_rejects_invalid_base64() -> None:
 
     with pytest.raises(RuntimeError, match="invalid base64"):
         secret_resource(manifest)
+
+
+@pytest.mark.asyncio
+async def test_delete_secret_uses_observed_resource_version() -> None:
+    api = RecordingKubernetesHttpApi(({},))
+
+    await api.delete_secret(
+        "runtime-credential", "azents-runtime", resource_version="9"
+    )
+
+    assert [(item.method, item.path, item.json) for item in api.requests] == [
+        (
+            "DELETE",
+            "/api/v1/namespaces/azents-runtime/secrets/runtime-credential",
+            {"preconditions": {"resourceVersion": "9"}},
+        ),
+    ]
 
 
 @pytest.mark.asyncio

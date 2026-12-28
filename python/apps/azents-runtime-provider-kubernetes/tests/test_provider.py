@@ -42,6 +42,7 @@ from azents_runtime_provider_kubernetes.kubernetes_api import (
     PodResource,
     PodStatus,
     PodWatchEvent,
+    SecretKeyReference,
     SecretResource,
     ServicePort,
     ServiceResource,
@@ -95,6 +96,7 @@ class FakeKubernetesApi(KubernetesApi):
         self.defer_pod_deletion = False
         self.defer_pvc_deletion = False
         self.defer_network_policy_deletion = False
+        self.defer_credential_deletion = False
         self._next_service_address = 20
 
     async def get_pod(self, name: str, namespace: str) -> PodResource | None:
@@ -286,9 +288,31 @@ class FakeKubernetesApi(KubernetesApi):
         self.operations.append(("apply_secret", secret.metadata.name))
         self.secrets[(secret.metadata.namespace, secret.metadata.name)] = secret
 
-    async def delete_secret(self, name: str, namespace: str) -> None:
+    async def create_secret(self, secret: SecretResource) -> None:
+        key = (secret.metadata.namespace, secret.metadata.name)
+        assert key not in self.secrets
+        self.operations.append(("create_secret", secret.metadata.name))
+        self.secrets[key] = dataclasses.replace(
+            secret, resource_version=str(len(self.operations))
+        )
+
+    async def delete_secret(
+        self, name: str, namespace: str, *, resource_version: str | None = None
+    ) -> None:
         """Delete a Secret when present."""
+        if resource_version is not None:
+            assert self.secrets[(namespace, name)].resource_version == resource_version
         self.operations.append(("delete_secret", name))
+        if self.defer_credential_deletion and resource_version is not None:
+            secret = self.secrets[(namespace, name)]
+            self.secrets[(namespace, name)] = dataclasses.replace(
+                secret,
+                metadata=dataclasses.replace(
+                    secret.metadata, deletion_timestamp=datetime.now(UTC)
+                ),
+                resource_version=str(len(self.operations)),
+            )
+            return
         self.secrets.pop((namespace, name), None)
 
     async def list_secrets(
@@ -587,7 +611,16 @@ async def test_start_creates_pvc_and_pod_with_workspace_mount() -> None:
         claims=None,
     )
     assert env["HOME"] == "/runtime/home"
-    assert env["AZ_RUNTIME_RUNNER_AUTH_TOKEN"] == "runner-token-1"
+    secret_name = "azents-runtime-runtime-1-runner-credential"
+    assert env["AZ_RUNTIME_RUNNER_AUTH_TOKEN"] == SecretKeyReference(
+        name=secret_name, key="token"
+    )
+    secret = api.secrets[("azents-runtime", secret_name)]
+    assert secret.data == {"token": b"runner-token-1"}
+    assert secret.immutable is True
+    assert api.operations.index(("create_secret", secret_name)) < api.operations.index(
+        ("apply_pod", pod.metadata.name)
+    )
     assert env["AZ_RUNTIME_RUNNER_AUTH_CREDENTIAL_ID"] == "runner-credential-1"
     assert "azents/workspace-path" not in pod.metadata.annotations
     assert pod.metadata.annotations["azents/runtime-configuration-sequence"] == "1"
@@ -1530,6 +1563,7 @@ async def test_stop_preserves_pvc() -> None:
     assert result.report.observed_state is RuntimeProviderObservedState.STOPPED
     assert ("azents-runtime", "azents-runtime-runtime-1") not in api.pods
     assert ("azents-runtime", "azents-runtime-runtime-1-workspace") in api.pvcs
+    assert not api.secrets
 
 
 @pytest.mark.asyncio
@@ -1747,11 +1781,91 @@ async def test_start_replaces_pod_for_new_runner_credential_and_preserves_pvc() 
     pod = api.pods[("azents-runtime", "azents-runtime-runtime-1")]
     env = {item.name: item.value for item in pod.spec.containers[0].env}
     assert pod.metadata.labels["azents/desired-generation"] == "2"
-    assert env["AZ_RUNTIME_RUNNER_AUTH_TOKEN"] == "runner-token-2"
+    secret_name = "azents-runtime-runtime-1-runner-credential"
+    assert env["AZ_RUNTIME_RUNNER_AUTH_TOKEN"] == SecretKeyReference(
+        name=secret_name, key="token"
+    )
+    assert api.secrets[("azents-runtime", secret_name)].data == {
+        "token": b"runner-token-2"
+    }
     assert env["AZ_RUNTIME_RUNNER_AUTH_CREDENTIAL_ID"] == "runner-credential-2"
     workspace_volume = pod.spec.volumes[0]
     assert isinstance(workspace_volume, PersistentVolumeClaimVolume)
     assert workspace_volume.claim_name == pvc_name
+
+
+@pytest.mark.asyncio
+async def test_credential_replacement_waits_for_previous_pod_absence() -> None:
+    api = FakeKubernetesApi()
+    provider = _provider(api)
+    await provider.start(_command(RuntimeLifecycleCommandType.START))
+    key = ("azents-runtime", "azents-runtime-runtime-1-runner-credential")
+    previous = api.secrets[key]
+    api.defer_pod_deletion = True
+
+    await provider.start(
+        _command(
+            RuntimeLifecycleCommandType.START,
+            desired_generation=2,
+            provider_generation=8,
+            runner_auth_token="runner-token-2",
+            runner_auth_credential_id="runner-credential-2",
+        )
+    )
+
+    assert api.secrets[key] is previous
+    assert api.applied_pods == ["azents-runtime-runtime-1"]
+
+
+@pytest.mark.asyncio
+async def test_start_waits_for_terminating_runner_secret() -> None:
+    api = FakeKubernetesApi()
+    provider = _provider(api)
+    await provider.start(_command(RuntimeLifecycleCommandType.START))
+    key = ("azents-runtime", "azents-runtime-runtime-1-runner-credential")
+    api.defer_credential_deletion = True
+    command = _command(
+        RuntimeLifecycleCommandType.START,
+        desired_generation=2,
+        provider_generation=8,
+        runner_auth_token="runner-token-2",
+        runner_auth_credential_id="runner-credential-2",
+    )
+
+    await provider.start(command)
+    await provider.start(command)
+
+    assert api.secrets[key].metadata.deletion_timestamp is not None
+    assert api.applied_pods == ["azents-runtime-runtime-1"]
+    assert api.operations.count(("delete_secret", key[1])) == 1
+
+    del api.secrets[key]
+    await provider.start(command)
+
+    assert api.secrets[key].data == {"token": b"runner-token-2"}
+    assert api.applied_pods == ["azents-runtime-runtime-1"] * 2
+
+
+@pytest.mark.asyncio
+async def test_start_rejects_foreign_runner_secret_before_replacing_pod() -> None:
+    api = FakeKubernetesApi()
+    provider = _provider(api)
+    await provider.start(_command(RuntimeLifecycleCommandType.START))
+    key = ("azents-runtime", "azents-runtime-runtime-1-runner-credential")
+    secret = api.secrets[key]
+    other = dataclasses.replace(
+        secret, metadata=dataclasses.replace(secret.metadata, labels={})
+    )
+    api.secrets[key] = other
+
+    with pytest.raises(
+        InvalidOwnedResourceMetadata,
+        match="Runner credential Secret ownership mismatch",
+    ):
+        await provider.start(_command(RuntimeLifecycleCommandType.START))
+
+    assert api.secrets[key] is other
+    assert api.deleted_pods == []
 
 
 @pytest.mark.asyncio
@@ -2064,7 +2178,9 @@ async def test_v3_no_network_uses_strict_dns_hosts_and_platform_only_policy() ->
     assert "HTTP_PROXY" not in runner_env
     assert "HTTPS_PROXY" not in runner_env
     assert "SSL_CERT_FILE" not in runner_env
-    assert api.secrets == {}
+    assert set(api.secrets) == {
+        ("azents-runtime", "azents-runtime-runtime-1-runner-credential")
+    }
 
 
 @pytest.mark.asyncio

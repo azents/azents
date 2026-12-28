@@ -40,6 +40,7 @@ def test_resource_names_are_deterministic_for_every_owned_role() -> None:
         ResourceRole.WORKSPACE_PVC: "azents-runtime-runtime-1-workspace",
         ResourceRole.RUNTIME_NETWORK_POLICY: "azents-runtime-runtime-1-execution",
         ResourceRole.RUNTIME_CA: "azents-runtime-runtime-1-ca",
+        ResourceRole.RUNNER_CREDENTIAL: "azents-runtime-runtime-1-runner-credential",
         ResourceRole.PROXY_POLICY: "azents-runtime-runtime-1-proxy-policy",
         ResourceRole.PROXY_SERVICE: "azents-runtime-runtime-1-proxy",
         ResourceRole.PROXY_POD: "azents-runtime-runtime-1-proxy",

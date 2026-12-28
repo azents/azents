@@ -144,7 +144,12 @@ class FakeKubernetesApi(KubernetesApi):
     async def apply_secret(self, secret: SecretResource) -> None:
         """Unused by leader tests."""
 
-    async def delete_secret(self, name: str, namespace: str) -> None:
+    async def create_secret(self, secret: SecretResource) -> None:
+        """Unused by leader tests."""
+
+    async def delete_secret(
+        self, name: str, namespace: str, *, resource_version: str | None = None
+    ) -> None:
         """Unused by leader tests."""
 
     async def list_secrets(

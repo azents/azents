@@ -50,6 +50,7 @@ class ResourceRole(enum.StrEnum):
     WORKSPACE_PVC = "workspace-pvc"
     RUNTIME_NETWORK_POLICY = "runtime-network-policy"
     RUNTIME_CA = "runtime-ca"
+    RUNNER_CREDENTIAL = "runner-credential"
     PROXY_POLICY = "proxy-policy"
     PROXY_SERVICE = "proxy-service"
     PROXY_POD = "proxy-pod"
@@ -106,6 +107,7 @@ def resource_name(runtime_id: str, role: ResourceRole) -> str:
         ResourceRole.WORKSPACE_PVC: "-workspace",
         ResourceRole.RUNTIME_NETWORK_POLICY: "-execution",
         ResourceRole.RUNTIME_CA: "-ca",
+        ResourceRole.RUNNER_CREDENTIAL: "-runner-credential",
         ResourceRole.PROXY_POLICY: "-proxy-policy",
         ResourceRole.PROXY_SERVICE: "-proxy",
         ResourceRole.PROXY_POD: "-proxy",
