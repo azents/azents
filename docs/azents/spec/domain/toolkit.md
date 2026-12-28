@@ -263,6 +263,16 @@ Toolkit config responses include an `oauth_connection` summary for UI status/act
 
 For an Agent-owned Toolkit, the same encrypted connection row and provider flow are used through Agent-nested OAuth routes. Its distinct encrypted state binds Workspace, Agent, ToolkitConfig, initiating User, exact callback URI, PKCE verifier, nonce, and the fixed Agent settings callback target. Connect, exchange, and disconnect recheck that the Toolkit still belongs to the exact active Agent and that the current requester remains a Workspace Owner or explicit AgentAdmin. The Web callback dispatches the nested exchange only when `agent_id` is present and returns to the owning Agent settings context; the existing Workspace-shared callback path remains unchanged.
 
+### Kubernetes Resource Output
+
+The Kubernetes Toolkit redacts literal container environment values and
+`kubectl.kubernetes.io/last-applied-configuration` in `k8s_get` and `k8s_list`
+results. This applies to nested workload templates and regular, init, and
+ephemeral containers. Environment names and `valueFrom` references remain
+visible. Caller-supplied JMESPath projections run on the redacted object, not
+the original API response. This output rule does not change Kubernetes
+permissions or mutate resources.
+
 ### Activation Conditions by Toolkit
 
 | Toolkit | Activation condition | Credential source |

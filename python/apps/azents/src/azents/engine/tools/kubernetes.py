@@ -234,7 +234,7 @@ def _parse_selector(selector: str) -> dict[str, Any]:
     return result
 
 
-def _format_resource_list(items: list[dict[str, Any]]) -> str:
+def _format_resource_list(items: list[dict[str, object]]) -> str:
     """Format resource list into readable text.
 
     :param items: Resource dict list
@@ -243,6 +243,64 @@ def _format_resource_list(items: list[dict[str, Any]]) -> str:
     if not items:
         return "No resources found."
     result = json.dumps(items, indent=2, default=str)
+    return result
+
+
+_CONTAINER_FIELDS = frozenset({"containers", "initContainers", "ephemeralContainers"})
+_LAST_APPLIED_ANNOTATION = "kubectl.kubernetes.io/last-applied-configuration"
+_REDACTED = "[redacted]"
+
+
+def _redact_container_env(container: object) -> object:
+    if not isinstance(container, dict):
+        return container
+    entries = container.get("env")
+    if not isinstance(entries, list):
+        return container
+    return {
+        **container,
+        "env": [
+            {**entry, "value": _REDACTED}
+            if isinstance(entry, dict) and "value" in entry
+            else entry
+            for entry in entries
+        ],
+    }
+
+
+def _redact_resource_value(node: object) -> object:
+    if isinstance(node, list):
+        return [_redact_resource_value(item) for item in node]
+    if isinstance(node, dict):
+        return _redact_resource_output(node)
+    return node
+
+
+def _redact_metadata(metadata: dict[str, object]) -> dict[str, object]:
+    result = _redact_resource_output(metadata)
+    annotations = result.get("annotations")
+    if isinstance(annotations, dict) and _LAST_APPLIED_ANNOTATION in annotations:
+        annotations[_LAST_APPLIED_ANNOTATION] = _REDACTED
+    return result
+
+
+def _redact_resource_output(node: dict[str, object]) -> dict[str, object]:
+    """Remove credential-bearing fields before resources reach the tool result.
+
+    :param node: Serialized Kubernetes resource or one of its nested mappings
+    :returns: Output-only copy with literal container environment values redacted
+    """
+    # Pod templates may be nested (e.g. CronJobs and custom workload resources).
+    result: dict[str, object] = {}
+    for key, value in node.items():
+        if key == "metadata" and isinstance(value, dict):
+            result[key] = _redact_metadata(value)
+        elif key in _CONTAINER_FIELDS and isinstance(value, list):
+            result[key] = [
+                _redact_resource_value(_redact_container_env(item)) for item in value
+            ]
+        else:
+            result[key] = _redact_resource_value(value)
     return result
 
 
@@ -432,7 +490,7 @@ def _make_list_tool(
     """k8s_list Create tool."""
 
     async def k8s_list(args: K8sListInput) -> str:
-        """List Kubernetes resources by kind. Supports label and field selectors."""
+        """List Kubernetes resources by kind with selectors and env value redaction."""
         clients = await client_resolver(args.cluster)
         cluster_config = _get_cluster_config(config, args.cluster)
         ns = resolve_namespace(cluster_config, args.namespace)
@@ -449,7 +507,7 @@ def _make_list_tool(
             fields = (
                 _parse_selector(args.field_selector) if args.field_selector else None
             )
-            items: list[dict[str, Any]] = []
+            items: list[dict[str, object]] = []
             skipped = 0
             end = args.offset + args.limit
             has_more = False
@@ -462,7 +520,7 @@ def _make_list_tool(
                 if skipped < args.offset:
                     skipped += 1
                     continue
-                items.append(dict(item))
+                items.append(_redact_resource_output(dict(item)))
                 if len(items) >= args.limit:
                     # Set has_more=True without iterating once more to check next item
                     # because exact total is unknown
@@ -512,7 +570,7 @@ def _make_get_tool(
     """k8s_get Create tool."""
 
     async def k8s_get(args: K8sGetInput) -> str:
-        """Get a specific Kubernetes resource by name."""
+        """Get a Kubernetes resource by name with env value redaction."""
         clients = await client_resolver(args.cluster)
         cluster_config = _get_cluster_config(config, args.cluster)
         ns = resolve_namespace(cluster_config, args.namespace)
@@ -528,7 +586,7 @@ def _make_get_tool(
                 name=args.name,
                 namespace=ns,
             )
-            resource = dict(result)
+            resource = _redact_resource_output(dict(result))
             if args.output_filter:
                 return _apply_output_filter(resource, args.output_filter)
             return json.dumps(resource, indent=2, default=str)

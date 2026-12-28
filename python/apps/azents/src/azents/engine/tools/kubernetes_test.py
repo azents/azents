@@ -1301,6 +1301,78 @@ class TestKubernetesToolHandlers:
         assert "Pagination" not in result
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("project", [False, True])
+    async def test_k8s_list_redacts_pod_literals_before_output(
+        self,
+        k8s_toolkit: _TestKubernetesToolkit,
+        monkeypatch: pytest.MonkeyPatch,
+        project: bool,
+    ) -> None:
+        pod = {
+            "metadata": {
+                "name": "test-pod",
+                "labels": {
+                    "kubectl.kubernetes.io/last-applied-configuration": "keep-label",
+                },
+                "annotations": {
+                    "kubectl.kubernetes.io/last-applied-configuration": (
+                        "synthetic-legacy-value"
+                    ),
+                    "example.com/diagnostic": "keep",
+                },
+            },
+            "spec": {
+                "containers": [
+                    {
+                        "name": "runner",
+                        "env": [
+                            {
+                                "name": "AZ_RUNTIME_RUNNER_AUTH_TOKEN",
+                                "value": "synthetic-runner-value",
+                            },
+                            {
+                                "name": "FROM_SECRET",
+                                "valueFrom": {
+                                    "secretKeyRef": {"name": "runner", "key": "token"},
+                                },
+                            },
+                        ],
+                    }
+                ],
+            },
+            "status": {"phase": "Running"},
+        }
+
+        async def mock_list(*_args: object, **_kwargs: object) -> object:
+            yield pod
+
+        monkeypatch.setattr(k8s_toolkit.test_client(), "list", mock_list)
+        state = await k8s_toolkit.update_context(_make_context())
+        tool = _find_tool(state.tools, "k8s_list")
+        args = {"cluster": "prod", "kind": "Pod"}
+        if project:
+            args["output_filter"] = (
+                "[?spec.containers[0].env[0].value == 'synthetic-runner-value']"
+                ".metadata.name"
+            )
+
+        result = await tool.handler(json.dumps(args))
+
+        assert isinstance(result, str)
+        if project:
+            assert json.loads(result) == []
+        else:
+            assert "synthetic-" not in result
+            assert "[redacted]" in result
+            assert "secretKeyRef" in result
+            assert "example.com/diagnostic" in result
+            assert "Running" in result
+            assert json.loads(result)[0]["metadata"]["labels"] == {
+                "kubectl.kubernetes.io/last-applied-configuration": "keep-label",
+            }
+        assert "synthetic-runner-value" in json.dumps(pod)
+
+    @pytest.mark.asyncio
     async def test_k8s_list_pagination_with_offset(
         self, k8s_toolkit: _TestKubernetesToolkit, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1722,6 +1794,64 @@ class TestKubernetesToolHandlers:
         assert isinstance(result, str)
         parsed = json.loads(result)
         assert parsed == {"name": "my-deploy", "replicas": 3, "ready": 2}
+
+    @pytest.mark.asyncio
+    async def test_k8s_get_redacts_nested_pod_template_before_projection(
+        self, k8s_toolkit: _TestKubernetesToolkit
+    ) -> None:
+        mock_result = {
+            "metadata": {"name": "test-cronjob"},
+            "spec": {
+                "jobTemplate": {
+                    "spec": {
+                        "template": {
+                            "spec": {
+                                "initContainers": [
+                                    {
+                                        "env": [
+                                            {"name": "INIT", "value": "synthetic-init"}
+                                        ]
+                                    }
+                                ],
+                                "ephemeralContainers": [
+                                    {
+                                        "env": [
+                                            {
+                                                "name": "DEBUG",
+                                                "value": "synthetic-debug",
+                                            }
+                                        ]
+                                    }
+                                ],
+                            }
+                        }
+                    }
+                }
+            },
+        }
+        k8s_toolkit.test_client().get = AsyncMock(return_value=mock_result)
+        state = await k8s_toolkit.update_context(_make_context())
+        tool = _find_tool(state.tools, "k8s_get")
+
+        result = await tool.handler(
+            json.dumps(
+                {
+                    "cluster": "prod",
+                    "kind": "CronJob",
+                    "api_version": "batch/v1",
+                    "name": "test-cronjob",
+                    "output_filter": "spec.jobTemplate.spec.template.spec",
+                }
+            )
+        )
+
+        assert isinstance(result, str)
+        assert json.loads(result) == {
+            "initContainers": [{"env": [{"name": "INIT", "value": "[redacted]"}]}],
+            "ephemeralContainers": [
+                {"env": [{"name": "DEBUG", "value": "[redacted]"}]}
+            ],
+        }
 
     @pytest.mark.asyncio
     async def test_k8s_get_output_filter_extracts_single_field(
