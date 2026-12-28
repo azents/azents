@@ -55,6 +55,7 @@ from azents_runtime_provider_kubernetes.kubernetes_api import (
     PodWatchEvent,
     Probe,
     SeccompProfile,
+    SecretKeyReference,
     SecretResource,
     SecretVolume,
     ServicePort,
@@ -238,6 +239,7 @@ class KubernetesHttpApi(KubernetesApi):
         allow_not_found: bool,
         method: str,
         resource: str,
+        sensitive: bool = False,
     ) -> JsonObject | None:
         """Translate SDK outcomes only at the typed Provider ingress boundary."""
         try:
@@ -247,6 +249,14 @@ class KubernetesHttpApi(KubernetesApi):
         except ApiException as error:
             if error.status == 404 and allow_not_found:
                 return None
+            if sensitive:
+                raise KubernetesApiRequestError(
+                    method=method,
+                    path=resource,
+                    status=error.status,
+                    reason="Secret API request rejected",
+                    body="",
+                ) from None
             raise KubernetesApiRequestError(
                 method=method,
                 path=resource,
@@ -569,7 +579,13 @@ class KubernetesHttpApi(KubernetesApi):
         )
 
     async def get_secret(self, name: str, namespace: str) -> SecretResource | None:
-        data = await self._get(self.secrets, name, namespace)
+        data = await self._request(
+            self.secrets.read(name=name, namespace=namespace),
+            allow_not_found=True,
+            method="GET",
+            resource=name,
+            sensitive=True,
+        )
         return None if data is None else secret_resource(data)
 
     async def apply_secret(self, secret: SecretResource) -> None:
@@ -577,8 +593,34 @@ class KubernetesHttpApi(KubernetesApi):
             self.secrets, secret.metadata, secret_manifest(secret), replace=True
         )
 
-    async def delete_secret(self, name: str, namespace: str) -> None:
-        await self._delete(self.secrets, name, namespace, body=None)
+    async def create_secret(self, secret: SecretResource) -> None:
+        await self._request(
+            self.secrets.create(
+                namespace=secret.metadata.namespace, body=secret_manifest(secret)
+            ),
+            allow_not_found=False,
+            method="POST",
+            resource=secret.metadata.name,
+            sensitive=True,
+        )
+
+    async def delete_secret(
+        self, name: str, namespace: str, *, resource_version: str | None = None
+    ) -> None:
+        body = (
+            None
+            if resource_version is None
+            else client.V1DeleteOptions(
+                preconditions=client.V1Preconditions(resource_version=resource_version)
+            )
+        )
+        await self._request(
+            self.secrets.delete(name=name, namespace=namespace, body=body),
+            allow_not_found=True,
+            method="DELETE",
+            resource=name,
+            sensitive=True,
+        )
 
     async def list_secrets(
         self, labels: Mapping[str, str], namespace: str
@@ -848,7 +890,7 @@ def _container_manifest(container: ContainerSpec) -> JsonObject:
         "securityContext": _container_security_context_manifest(
             container.security_context
         ),
-        "env": [{"name": item.name, "value": item.value} for item in container.env],
+        "env": [_env_manifest(item) for item in container.env],
         "volumeMounts": [
             {
                 "name": item.name,
@@ -865,6 +907,16 @@ def _container_manifest(container: ContainerSpec) -> JsonObject:
     if container.resources is not None:
         manifest["resources"] = _container_resources_manifest(container.resources)
     return manifest
+
+
+def _env_manifest(item: EnvVar) -> JsonObject:
+    value = item.value
+    if isinstance(value, SecretKeyReference):
+        return {
+            "name": item.name,
+            "valueFrom": {"secretKeyRef": {"name": value.name, "key": value.key}},
+        }
+    return {"name": item.name, "value": value}
 
 
 def _container_security_context_manifest(
@@ -1297,10 +1349,7 @@ def _container(data: JsonObject) -> ContainerSpec:
         readiness_probe=_probe(
             _optional_object(data.get("readinessProbe"), "readinessProbe")
         ),
-        env=tuple(
-            EnvVar(name=str(item["name"]), value=str(item.get("value") or ""))
-            for item in data.get("env", [])
-        ),
+        env=tuple(_env_var(item) for item in data.get("env", [])),
         volume_mounts=tuple(
             VolumeMount(
                 name=str(item["name"]),
@@ -1310,6 +1359,21 @@ def _container(data: JsonObject) -> ContainerSpec:
             for item in data.get("volumeMounts", [])
         ),
     )
+
+
+def _env_var(item: JsonObject) -> EnvVar:
+    source = _optional_object(item.get("valueFrom"), "env.valueFrom")
+    secret = (
+        None
+        if source is None
+        else _optional_object(source.get("secretKeyRef"), "env.valueFrom.secretKeyRef")
+    )
+    if secret is not None and secret.get("optional") is not True:
+        return EnvVar(
+            name=str(item["name"]),
+            value=SecretKeyReference(name=str(secret["name"]), key=str(secret["key"])),
+        )
+    return EnvVar(name=str(item["name"]), value=str(item.get("value") or ""))
 
 
 def _volume(
@@ -1607,6 +1671,10 @@ def secret_resource(data: JsonObject) -> SecretResource:
         data=decoded,
         secret_type=str(data.get("type") or "Opaque"),
         immutable=_optional_bool(data.get("immutable"), "Secret immutable"),
+        resource_version=_optional_string(
+            _required_object(data["metadata"], "metadata").get("resourceVersion"),
+            "metadata.resourceVersion",
+        ),
     )
 
 

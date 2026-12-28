@@ -79,6 +79,7 @@ from azents_runtime_provider_kubernetes.kubernetes_api import (
     PodWatchEvent,
     Probe,
     SeccompProfile,
+    SecretKeyReference,
     SecretResource,
     Toleration,
     VolumeMount,
@@ -103,9 +104,11 @@ from azents_runtime_provider_kubernetes.owned_resources import (
     OwnedResourceIdentity,
     ResourceRole,
     config_map_comparison_view,
+    owned_labels,
     resource_name,
     secret_comparison_view,
     service_comparison_view,
+    validate_owned_metadata,
 )
 from azents_runtime_provider_kubernetes.strict_resources import (
     RUNTIME_CA_MOUNT_PATH,
@@ -182,6 +185,7 @@ _ENV_PROVIDER_GENERATION = "AZ_RUNTIME_PROVIDER_GENERATION"
 _ENV_DESIRED_GENERATION = "AZ_RUNTIME_DESIRED_GENERATION"
 _ENV_RUNNER_AUTH_TOKEN = "AZ_RUNTIME_RUNNER_AUTH_TOKEN"
 _ENV_RUNNER_AUTH_CREDENTIAL_ID = "AZ_RUNTIME_RUNNER_AUTH_CREDENTIAL_ID"
+_RUNNER_AUTH_SECRET_KEY = "token"
 _ENV_HOME = "HOME"
 _ENV_CONFIGURATION_SEQUENCE = "AZ_RUNTIME_CONFIGURATION_SEQUENCE"
 _ENV_CONFIGURATION_DIGEST = "AZ_RUNTIME_CONFIGURATION_DIGEST"
@@ -248,6 +252,12 @@ class _V3Bundle:
     proxy: ProxyResources | None
     proxy_ingress_policy: NetworkPolicyResource | None
     proxy_egress_policy: NetworkPolicyResource | None
+
+
+@dataclasses.dataclass(frozen=True)
+class _ObservedRunnerCredential:
+    secret: SecretResource
+    generation: int
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1252,17 +1262,18 @@ class KubernetesRuntimeProvider:
         }
         if proxy is not None and ca is not None:
             runner = containers[0]
-            env = {item.name: item.value for item in runner.env}
-            env.update(
-                runtime_proxy_environment(
-                    proxy.service_hostname,
-                    self.config.proxy_port,
-                )
+            proxy_env = runtime_proxy_environment(
+                proxy.service_hostname,
+                self.config.proxy_port,
             )
             containers[0] = dataclasses.replace(
                 runner,
-                env=tuple(
-                    EnvVar(name=name, value=value) for name, value in env.items()
+                env=(
+                    *(item for item in runner.env if item.name not in proxy_env),
+                    *(
+                        EnvVar(name=name, value=value)
+                        for name, value in proxy_env.items()
+                    ),
                 ),
                 volume_mounts=(
                     *runner.volume_mounts,
@@ -1317,8 +1328,96 @@ class KubernetesRuntimeProvider:
             )
             if pod is not None:
                 return
-        if pod is None:
+        credential_ready = await self._ensure_runner_credential(
+            command, pod_absent=pod is None
+        )
+        if pod is None and credential_ready:
             await self.api.apply_pod(desired)
+
+    async def _read_runner_credential(
+        self, command: RuntimeLifecycleCommand
+    ) -> _ObservedRunnerCredential | None:
+        role = ResourceRole.RUNNER_CREDENTIAL
+        identity = _owned_identity(command, self.config)
+        secret = await self.api.get_secret(
+            resource_name(identity.runtime_id, role), self.config.namespace
+        )
+        if secret is None:
+            return None
+        try:
+            generation = _int_label(secret.metadata.labels, _LABEL_DESIRED_GENERATION)
+            validate_owned_metadata(
+                secret.metadata, identity, role, desired_generation=generation
+            )
+        except ValueError:
+            raise InvalidOwnedResourceMetadata(
+                "Runner credential Secret ownership mismatch"
+            ) from None
+        if (
+            secret.metadata.namespace != self.config.namespace
+            or generation > command.desired_generation
+            or not secret.resource_version
+        ):
+            raise InvalidOwnedResourceMetadata(
+                "Runner credential Secret generation or version mismatch"
+            )
+        return _ObservedRunnerCredential(secret=secret, generation=generation)
+
+    async def _ensure_runner_credential(
+        self, command: RuntimeLifecycleCommand, *, pod_absent: bool
+    ) -> bool:
+        role = ResourceRole.RUNNER_CREDENTIAL
+        identity = _owned_identity(command, self.config)
+        token = command.auth.runner_auth_token.encode()
+        existing = await self._read_runner_credential(command)
+        if existing is not None:
+            secret = existing.secret
+            if secret.metadata.deletion_timestamp is not None:
+                return False
+            if existing.generation == command.desired_generation:
+                if (
+                    secret.data != {_RUNNER_AUTH_SECRET_KEY: token}
+                    or secret.secret_type != "Opaque"
+                    or secret.immutable is not True
+                ):
+                    raise InvalidOwnedResourceMetadata(
+                        "Current Runner credential Secret does not match the command"
+                    )
+                return True
+            if not pod_absent:
+                raise InvalidOwnedResourceMetadata(
+                    "Cannot replace the Runner credential before Pod deletion"
+                )
+            await self._delete_runner_credential(secret)
+            if await self._read_runner_credential(command) is not None:
+                return False
+        await self.api.create_secret(
+            SecretResource(
+                metadata=ObjectMeta(
+                    name=resource_name(identity.runtime_id, role),
+                    namespace=self.config.namespace,
+                    labels=owned_labels(
+                        identity, role, desired_generation=command.desired_generation
+                    ),
+                    annotations={},
+                ),
+                data={_RUNNER_AUTH_SECRET_KEY: token},
+                secret_type="Opaque",
+                immutable=True,
+            )
+        )
+        return True
+
+    async def _delete_runner_credential(self, secret: SecretResource) -> None:
+        if not secret.resource_version:
+            raise InvalidOwnedResourceMetadata(
+                "Runner credential Secret has no version"
+            )
+        await self.api.delete_secret(
+            secret.metadata.name,
+            self.config.namespace,
+            resource_version=secret.resource_version,
+        )
 
     async def _delete_runtime_pod(self, command: RuntimeLifecycleCommand) -> None:
         name = _pod_name(command.identity.runtime_id)
@@ -1489,6 +1588,8 @@ class KubernetesRuntimeProvider:
             allow_missing_role=True,
         )
         await self._delete_proxy_resources(command)
+        if (credential := await self._read_runner_credential(command)) is not None:
+            await self._delete_runner_credential(credential.secret)
         if delete_ca:
             await self._delete_owned_secret(command, ResourceRole.RUNTIME_CA)
 
@@ -1643,6 +1744,7 @@ class KubernetesRuntimeProvider:
         command: RuntimeLifecycleCommand,
     ) -> None:
         identity = _owned_identity(command, self.config)
+        await self._read_runner_credential(command)
         resources = (
             (
                 await self.api.get_pod(
@@ -1786,6 +1888,10 @@ class KubernetesRuntimeProvider:
             ),
             await self.api.get_secret(
                 resource_name(runtime_id, ResourceRole.RUNTIME_CA),
+                namespace,
+            ),
+            await self.api.get_secret(
+                resource_name(runtime_id, ResourceRole.RUNNER_CREDENTIAL),
                 namespace,
             ),
             await self.api.get_network_policy(
@@ -1953,6 +2059,7 @@ class KubernetesRuntimeProvider:
             _LOGGER, {**_log_context(command, self.config), "pod_name": pod_name}
         )
         pod = await self.api.get_pod(pod_name, self.config.namespace)
+        await self._read_runner_credential(command)
         if pod is not None:
             _validate_owned_role(
                 pod.metadata,
@@ -1982,7 +2089,10 @@ class KubernetesRuntimeProvider:
             pod = await self.api.get_pod(pod_name, self.config.namespace)
             if pod is not None:
                 return
-        if pod is None:
+        credential_ready = await self._ensure_runner_credential(
+            command, pod_absent=pod is None
+        )
+        if pod is None and credential_ready:
             logger.info(
                 "Kubernetes Runtime applying Pod",
                 extra={
@@ -2021,6 +2131,8 @@ class KubernetesRuntimeProvider:
             and _container_images_equal(pod.spec.containers, expected.spec.containers)
             and _pod_volumes_equal(pod.spec.volumes, expected.spec.volumes)
             and _pod_preparation_equal(pod.spec, expected.spec)
+            and _runner_credential_reference(pod.spec)
+            == _runner_credential_reference(expected.spec)
         ):
             return True
         if not _container_specs_equal(
@@ -2259,8 +2371,17 @@ class KubernetesRuntimeProvider:
                 gid=_RUNNER_GID,
             ),
             readiness_probe=None,
-            env=tuple(
-                EnvVar(name=key, value=value) for key, value in runner_env.items()
+            env=(
+                *(EnvVar(name=key, value=value) for key, value in runner_env.items()),
+                EnvVar(
+                    name=_ENV_RUNNER_AUTH_TOKEN,
+                    value=SecretKeyReference(
+                        name=resource_name(
+                            command.identity.runtime_id, ResourceRole.RUNNER_CREDENTIAL
+                        ),
+                        key=_RUNNER_AUTH_SECRET_KEY,
+                    ),
+                ),
             ),
             volume_mounts=tuple(runner_mounts),
         )
@@ -2387,7 +2508,6 @@ class KubernetesRuntimeProvider:
     def _runner_auth_env(self, command: RuntimeLifecycleCommand) -> dict[str, str]:
         return {
             _ENV_DESIRED_GENERATION: str(command.desired_generation),
-            _ENV_RUNNER_AUTH_TOKEN: command.auth.runner_auth_token,
             _ENV_RUNNER_AUTH_CREDENTIAL_ID: command.auth.runner_auth_credential_id,
         }
 
@@ -3241,6 +3361,19 @@ def _container_images_equal(
     return {container.name: container.image for container in actual} == {
         container.name: container.image for container in expected
     }
+
+
+def _runner_credential_reference(spec: PodSpec) -> EnvVar | None:
+    return next(
+        (
+            item
+            for container in spec.containers
+            if container.name == _RUNNER_CONTAINER_NAME
+            for item in container.env
+            if item.name == _ENV_RUNNER_AUTH_TOKEN
+        ),
+        None,
+    )
 
 
 def _pod_preparation_equal(actual: PodSpec, expected: PodSpec) -> bool:
