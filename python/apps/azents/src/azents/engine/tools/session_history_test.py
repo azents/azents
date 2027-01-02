@@ -1,9 +1,10 @@
 """Memory-gated history tool authority and output checks."""
 
+import asyncio
 import base64
 import json
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, AsyncIterator, NamedTuple
 from unittest.mock import AsyncMock
@@ -40,6 +41,8 @@ from azents.repos.session_history.repository import (
     EventSearchHit,
     SearchPage,
     SessionHistoryRepository,
+    SessionHistorySearchCancelledError,
+    SessionSearchHit,
 )
 from azents.repos.workspace_user import WorkspaceUserRepository
 
@@ -346,6 +349,131 @@ async def test_global_search_accepts_typed_cursor(
         _CURRENT,
     )
     assert fixture.history.search_roots.await_args.kwargs["exclude_tools"] is False
+
+
+@pytest.mark.parametrize("target", [None, "current"])
+async def test_text_search_window_stays_fixed_on_continuation(
+    monkeypatch: pytest.MonkeyPatch, target: str | None
+) -> None:
+    fixture = _tools(monkeypatch, current=_root(_CURRENT))
+    now = datetime.now(UTC)
+    hit_time = now - timedelta(days=1)
+    if target is None:
+        method = fixture.history.search_roots
+        method.return_value = SearchPage(
+            items=[
+                SessionSearchHit(
+                    _CURRENT,
+                    None,
+                    "example",
+                    AgentSessionProductMode.TEAM,
+                    hit_time,
+                    _EVENT,
+                )
+            ],
+            has_more=True,
+        )
+        position = hit_time, _CURRENT
+    else:
+        method = fixture.history.search_events
+        method.return_value = SearchPage(
+            items=[
+                EventSearchHit(
+                    _EVENT,
+                    EventKind.USER_MESSAGE,
+                    {"sender_user_id": None, "content": "report"},
+                    hit_time,
+                )
+            ],
+            has_more=True,
+        )
+        position = hit_time, _EVENT
+    tool = fixture.tools["search_sessions"]
+    arguments: dict[str, object] = {
+        "query": "report",
+        "session_id": target,
+        "exclude_tools": True,
+    }
+    first = await _json_result(tool, arguments)
+    first_window = method.await_args.kwargs["window"]
+    assert now <= first_window.until <= datetime.now(UTC)
+    assert first_window.until - first_window.since == timedelta(days=30)
+    assert first["next_cursor"]
+    method.return_value = SearchPage(items=[], has_more=False)
+    second = await _json_result(tool, {**arguments, "cursor": first["next_cursor"]})
+    assert second["search_window"] == first["search_window"]
+    assert second["matches" if target else "sessions"] == []
+    assert method.await_args.kwargs["before"] == position
+    assert method.await_args.kwargs["window"] == first_window
+    with pytest.raises(FunctionToolError, match="does not match"):
+        await tool.handler(
+            json.dumps(
+                {
+                    **arguments,
+                    "cursor": first["next_cursor"],
+                    "until": first_window.since.isoformat(),
+                }
+            )
+        )
+
+
+@pytest.mark.parametrize(
+    ("bounds", "message"),
+    [
+        ({"since": "2026-12-03T00:00:00"}, "timezone"),
+        ({"since": 1234567890}, "ISO 8601"),
+        ({"since": "0001-01-01T00:00:00+01:00"}, "out of range in UTC"),
+        ({"until": "9999-12-31T23:59:59-01:00"}, "out of range in UTC"),
+        (
+            {"since": "2026-12-03T00:00:00Z", "until": "2026-12-02T00:00:00Z"},
+            "earlier than",
+        ),
+    ],
+)
+async def test_text_search_rejects_invalid_window(
+    monkeypatch: pytest.MonkeyPatch, bounds: dict[str, object], message: str
+) -> None:
+    fixture = _tools(monkeypatch, current=_root(_CURRENT))
+    with pytest.raises(FunctionToolError, match=message):
+        await fixture.tools["search_sessions"].handler(
+            json.dumps({"query": "report", **bounds})
+        )
+    fixture.history.search_roots.assert_not_awaited()
+
+
+async def test_text_search_uses_explicit_end_for_older_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fixture = _tools(monkeypatch, current=_root(_CURRENT))
+    fixture.history.search_roots.return_value = SearchPage(items=[], has_more=False)
+    result = await _json_result(
+        fixture.tools["search_sessions"],
+        {"query": "report", "until": "2026-11-01T17:00:00+09:00"},
+    )
+    assert result["search_window"] == {
+        "since": "2026-10-02T17:00:00+09:00",
+        "until": "2026-11-01T17:00:00+09:00",
+    }
+
+
+@pytest.mark.parametrize(
+    ("failure", "expected"),
+    [
+        (SessionHistorySearchCancelledError, FunctionToolError),
+        (asyncio.CancelledError, asyncio.CancelledError),
+    ],
+)
+async def test_text_search_distinguishes_database_cancel_from_run_cancel(
+    monkeypatch: pytest.MonkeyPatch,
+    failure: type[BaseException],
+    expected: type[BaseException],
+) -> None:
+    fixture = _tools(monkeypatch, current=_root(_CURRENT))
+    fixture.history.search_roots.side_effect = failure()
+    with pytest.raises(
+        expected, match="shorter since/until" if expected is FunctionToolError else None
+    ):
+        await fixture.tools["search_sessions"].handler('{"query":"report"}')
 
 
 async def test_current_search_uses_concrete_child_but_root_team_authority(

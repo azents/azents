@@ -4,7 +4,9 @@ import datetime
 from dataclasses import dataclass
 
 import sqlalchemy as sa
+from psycopg.errors import QueryCanceled
 from sqlalchemy.dialects.postgresql import JSONB, JSONPATH
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import aliased
 
 from azents.core.enums import (
@@ -51,6 +53,47 @@ _TEXT_PARTS_PATH = sa.cast(
     '@.type == "output_text").text',
     JSONPATH,
 )
+
+
+_SEARCH_TIMEOUT_MS = 5000
+
+
+class SessionHistorySearchCancelledError(Exception):
+    """PostgreSQL cancelled a text search before returning results."""
+
+
+@dataclass(frozen=True)
+class SessionHistorySearchWindow:
+    """An inclusive lower and exclusive upper bound on Event creation time."""
+
+    since: datetime.datetime
+    until: datetime.datetime
+
+    def condition(self) -> sa.ColumnElement[bool]:
+        """Compile the comparisons used by the transcript search index."""
+        return sa.and_(
+            RDBEvent.created_at >= self.since, RDBEvent.created_at < self.until
+        )
+
+
+type SearchPosition = tuple[datetime.datetime, str]
+
+
+async def _execute_text_search[RowT: tuple](
+    session: ReadSession, statement: sa.Select[RowT]
+) -> sa.Result[RowT]:
+    """Limit the query inside the dedicated History operation transaction."""
+    try:
+        await session.read_session.execute(
+            sa.select(
+                sa.func.set_config("statement_timeout", str(_SEARCH_TIMEOUT_MS), True)
+            )
+        )
+        return await session.read_session.execute(statement)
+    except DBAPIError as exc:
+        if isinstance(exc.orig, QueryCanceled):
+            raise SessionHistorySearchCancelledError from exc
+        raise
 
 
 @dataclass(frozen=True)
@@ -113,8 +156,10 @@ def _conversational_tool_text() -> sa.ColumnElement[str]:
         .where(
             notification.session_id == RDBEvent.session_id,
             notification.reverted.is_(False),
-            notification.kind == EventKind.ROUTINE_NOTIFICATION,
-            notification.payload["execution_id"].as_string()
+            # Fixed kind and key let prepared plans use the partial index too.
+            notification.kind
+            == sa.literal_column("'routine_notification'::event_kind"),
+            notification.payload[sa.literal_column("'execution_id'")].astext
             == output["execution"]["context"]["execution_id"].as_string(),
         )
         .correlate(RDBEvent)
@@ -253,9 +298,10 @@ class SessionHistoryRepository:
         *,
         scope: SessionHistoryScope,
         query: str,
+        window: SessionHistorySearchWindow | None,
         exclude_tools: bool,
         limit: int,
-        before: tuple[datetime.datetime, str] | None,
+        before: SearchPosition | None,
     ) -> SearchPage[SessionSearchHit]:
         """Discover permitted active root Sessions; never scan an arbitrary tenant."""
         visibility = RDBConversation.product_mode == AgentSessionProductMode.TEAM
@@ -267,24 +313,8 @@ class SessionHistoryRepository:
                     RDBConversation.associated_user_id == scope.associated_user_id,
                 ),
             )
-        match_id = (
-            sa.select(RDBEvent.id)
-            .where(
-                RDBEvent.session_id == RDBAgentSession.id,
-                RDBEvent.reverted.is_(False),
-                _message_match(query, exclude_tools=exclude_tools),
-            )
-            .order_by(RDBEvent.id.desc())
-            .limit(1)
-            .correlate(RDBAgentSession)
-            .scalar_subquery()
-        )
         statement = (
-            sa.select(
-                RDBAgentSession,
-                RDBConversation,
-                match_id.label("matching_event_id") if query else sa.null(),
-            )
+            sa.select(RDBAgentSession, RDBConversation)
             .join(RDBConversation, RDBConversation.session_id == RDBAgentSession.id)
             .where(
                 RDBAgentSession.agent_id == scope.agent_id,
@@ -295,20 +325,41 @@ class SessionHistoryRepository:
             )
         )
         if query:
+            if window is None:
+                raise ValueError("Text search requires an Event time window")
+            latest_match = (
+                sa.select(RDBEvent.id)
+                .where(
+                    RDBEvent.session_id == RDBAgentSession.id,
+                    RDBEvent.reverted.is_(False),
+                    window.condition(),
+                    _message_match(query, exclude_tools=exclude_tools),
+                )
+                .order_by(RDBEvent.created_at.desc(), RDBEvent.id.desc())
+                .limit(1)
+                .correlate(RDBAgentSession)
+                .lateral()
+            )
             escaped = (
                 query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             )
             pattern = f"%{escaped}%"
-            statement = statement.where(
-                sa.or_(
-                    RDBConversation.title.ilike(pattern, escape="\\"),
-                    RDBConversation.handle.ilike(pattern, escape="\\"),
-                    match_id.is_not(None),
+            matching = (
+                statement.outerjoin(latest_match, sa.true())
+                .where(
+                    sa.or_(
+                        RDBConversation.title.ilike(pattern, escape="\\"),
+                        RDBConversation.handle.ilike(pattern, escape="\\"),
+                        latest_match.c.id.is_not(None),
+                    )
                 )
+                .add_columns(latest_match.c.id)
             )
+        else:
+            matching = statement.add_columns(sa.null())
         if before is not None:
             updated_at, session_id = before
-            statement = statement.where(
+            matching = matching.where(
                 sa.or_(
                     RDBAgentSession.updated_at < updated_at,
                     sa.and_(
@@ -317,10 +368,15 @@ class SessionHistoryRepository:
                     ),
                 )
             )
-        statement = statement.order_by(
+        matching = matching.order_by(
             RDBAgentSession.updated_at.desc(), RDBAgentSession.id.desc()
         ).limit(limit + 1)
-        rows = list((await session.read_session.execute(statement)).all())
+        result = (
+            await _execute_text_search(session, matching)
+            if query
+            else await session.read_session.execute(matching)
+        )
+        rows = result.all()
         hits = [
             SessionSearchHit(
                 session_id=row.id,
@@ -340,25 +396,28 @@ class SessionHistoryRepository:
         *,
         session_id: str,
         query: str,
+        window: SessionHistorySearchWindow,
         exclude_tools: bool,
         limit: int,
-        before: str | None,
+        before: SearchPosition | None,
     ) -> SearchPage[EventSearchHit]:
         """Search visible messages within one independently authorized Session."""
         statement = sa.select(RDBEvent).where(
             RDBEvent.session_id == session_id,
             RDBEvent.reverted.is_(False),
+            window.condition(),
             _message_match(query, exclude_tools=exclude_tools),
         )
         if before is not None:
-            statement = statement.where(RDBEvent.id < before)
-        rows = list(
-            (
-                await session.read_session.execute(
-                    statement.order_by(RDBEvent.id.desc()).limit(limit + 1)
-                )
-            ).scalars()
-        )
+            created_at, event_id = before
+            statement = statement.where(
+                sa.tuple_(RDBEvent.created_at, RDBEvent.id)
+                < sa.tuple_(sa.literal(created_at), sa.literal(event_id))
+            )
+        statement = statement.order_by(
+            RDBEvent.created_at.desc(), RDBEvent.id.desc()
+        ).limit(limit + 1)
+        rows = (await _execute_text_search(session, statement)).scalars().all()
         return SearchPage(
             items=[
                 EventSearchHit(

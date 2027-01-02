@@ -378,6 +378,21 @@ execution is restricted to its associated User's Sessions. Scoped search can
 target the current concrete execution or a known permitted Session. Search and
 history pages contain at most ten entries, and exact tool-result reads return
 bounded text with continuation rather than raw payloads or hidden artifacts.
+`search_sessions` text searches use an Event creation-time window in both
+all-permitted-Session discovery and single-Session search. Timezone-aware
+`since` is inclusive and `until` is exclusive. The end defaults to now, and
+the start defaults to 30 days before the end. Each text-search response,
+including an empty page, returns the effective `search_window`. The cursor
+preserves that window and target for later pages of the same search. Use a
+separate window to look further back; a miss does not rule out older matches.
+Scoped hits and the latest matching Event of a root hit are ordered by Event
+creation time, with Event ID breaking ties. Root title and handle matches
+remain separate from Event text matches and may have no matching Event ID.
+Omitting the query still lists recent permitted Sessions with no Event window.
+Text-search SQL has a five-second transaction-local statement timeout. If the
+database cancels the search, the tool advises narrowing the dates or specifying
+a Session rather than returning an empty result.
+
 Text search includes semantic conversation and ordinary client/provider tool
 output by default. `search_sessions.exclude_tools=true` excludes ordinary tool
 output before SQL paging and root discovery; it retains channel replies, Scheduled

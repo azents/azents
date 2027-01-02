@@ -72,6 +72,7 @@ async def test_session_history_search_closes_transaction_before_returning() -> N
         *,
         scope: SessionHistoryScope,
         query: str,
+        window: None,
         exclude_tools: bool,
         limit: int,
         before: tuple[datetime.datetime, str] | None,
@@ -79,6 +80,7 @@ async def test_session_history_search_closes_transaction_before_returning() -> N
         assert transaction_active
         assert current_session is session
         assert query == ""
+        assert window is None
         assert exclude_tools is True
         assert limit == 10
         assert before is None
@@ -99,6 +101,7 @@ async def test_session_history_search_closes_transaction_before_returning() -> N
         agent_id="agent-1",
         current_session_id="session-1",
         query="",
+        window=None,
         exclude_tools=True,
         limit=10,
         before=None,

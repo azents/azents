@@ -245,6 +245,14 @@ Native replay compatibility and canonical fallback are described above under
 Cross-model lowering drops reasoning text and summary. Reasoning is preserved as event
 `reasoning` for UI/audit and is not converted into assistant/user/system content.
 
+The [Session history text search](../domain/memory.md) uses a partial
+`events(session_id, created_at, id)` index over non-reverted Events to restrict
+transcript candidates by Session and creation time before checking text. A
+partial `(session_id, payload → execution_id)` index over non-reverted Routine
+notifications supports the duplicate check even when the canonical notification
+is outside the search window. These indexes add no independent history or
+cleanup lifecycle.
+
 ## References
 
 Selected source entrypoints, not an exhaustive dependency map. Verify the relevant
