@@ -1,8 +1,10 @@
 """PostgreSQL-backed Session history search and visible paging checks."""
 
 import json
+from datetime import UTC, datetime, timedelta
 
 import pytest
+import sqlalchemy as sa
 from pydantic import TypeAdapter
 
 from azents.core.enums import (
@@ -20,6 +22,7 @@ from azents.engine.tools.session_history import (
 )
 from azents.rdb.models.agent_session import RDBAgentSession
 from azents.rdb.models.event import JSONValue, RDBEvent
+from azents.rdb.session import SessionManager
 from azents.rdb.session_capabilities import WriteSession
 from azents.repos.message import MessageRepository
 from azents.repos.message.repository_test import _create_agent_session
@@ -28,9 +31,15 @@ from azents.repos.session_history.repository import (
     VISIBLE_KINDS,
     SessionHistoryRepository,
     SessionHistoryScope,
+    SessionHistorySearchCancelledError,
+    SessionHistorySearchWindow,
+    _execute_text_search,
 )
 
 _PAYLOAD_ADAPTER: TypeAdapter[dict[str, JSONValue]] = TypeAdapter(dict[str, JSONValue])
+_SEARCH_WINDOW = SessionHistorySearchWindow(
+    datetime(2000, 1, 1, tzinfo=UTC), datetime(2100, 1, 1, tzinfo=UTC)
+)
 
 
 async def _event(
@@ -41,6 +50,7 @@ async def _event(
     payload: dict[str, object],
     *,
     reverted: bool = False,
+    created_at: datetime | None = None,
 ) -> str:
     row = RDBEvent(
         session_id=session_id,
@@ -49,9 +59,160 @@ async def _event(
         reverted=reverted,
     )
     row.id = f"{order:032x}"
+    if created_at is not None:
+        row.created_at = created_at
     session.write_session.add(row)
     await session.write_session.flush()
     return row.id
+
+
+async def test_text_search_limits_events_and_pages_by_creation_time(
+    rdb_session: WriteSession,
+) -> None:
+    """Both search modes include since, exclude until and ignore reverted hits."""
+    session_id = await _create_agent_session(rdb_session)
+    root = await rdb_session.read_session.get(RDBAgentSession, session_id)
+    assert root is not None
+    since = datetime(2026, 12, 1, tzinfo=UTC)
+    until = since + timedelta(days=2)
+    window = SessionHistorySearchWindow(since, until)
+    for order, at, reverted in (
+        (50, since - timedelta(microseconds=1), False),
+        (40, since, False),
+        (10, since + timedelta(days=1), False),
+        (11, since + timedelta(days=1), False),
+        (12, since + timedelta(days=1), True),
+        (60, until, False),
+    ):
+        await _event(
+            rdb_session,
+            session_id,
+            order,
+            EventKind.USER_MESSAGE,
+            {"sender_user_id": None, "content": "이력서 검색"},
+            created_at=at,
+            reverted=reverted,
+        )
+    repo = SessionHistoryRepository()
+    scope = SessionHistoryScope(root.agent_id, root.workspace_id, None)
+    roots = await repo.search_roots(
+        rdb_session,
+        scope=scope,
+        query="이력서",
+        window=window,
+        exclude_tools=True,
+        limit=10,
+        before=None,
+    )
+    assert [hit.event_id for hit in roots.items] == [f"{11:032x}"]
+    no_roots = await repo.search_roots(
+        rdb_session,
+        scope=scope,
+        query="이력서",
+        window=SessionHistorySearchWindow(
+            until + timedelta(days=1), until + timedelta(days=2)
+        ),
+        exclude_tools=True,
+        limit=10,
+        before=None,
+    )
+    assert not no_roots.items
+
+    first = await repo.search_events(
+        rdb_session,
+        session_id=session_id,
+        query="이력서",
+        window=window,
+        exclude_tools=True,
+        limit=1,
+        before=None,
+    )
+    (latest,) = first.items
+    assert first.has_more
+    assert latest.event_id == f"{11:032x}"
+    rest = await repo.search_events(
+        rdb_session,
+        session_id=session_id,
+        query="이력서",
+        window=window,
+        exclude_tools=True,
+        limit=2,
+        before=(latest.created_at, latest.event_id),
+    )
+    assert not rest.has_more
+    assert [hit.event_id for hit in rest.items] == [f"{10:032x}", f"{40:032x}"]
+
+
+async def test_text_search_deduplicates_routine_notifications_outside_window(
+    rdb_session: WriteSession,
+) -> None:
+    session_id = await _create_agent_session(rdb_session)
+    since = datetime(2026, 12, 1, tzinfo=UTC)
+    await _event(
+        rdb_session,
+        session_id,
+        1,
+        EventKind.ROUTINE_NOTIFICATION,
+        {"execution_id": "duplicate", "content": "routine report"},
+        created_at=since - timedelta(days=1),
+    )
+    for order, execution in ((2, "duplicate"), (3, "channel-only")):
+        await _event(
+            rdb_session,
+            session_id,
+            order,
+            EventKind.CLIENT_TOOL_RESULT,
+            {
+                "call_id": f"routine-{order}",
+                "name": "record_routine_result",
+                "wire_dialect": "json_function",
+                "status": "completed",
+                "output": json.dumps(
+                    {
+                        "created": True,
+                        "execution": {
+                            "context": {"execution_id": execution},
+                            "work": {"notify": True, "message": "routine report"},
+                        },
+                    }
+                ),
+            },
+            created_at=since,
+        )
+    hits = await SessionHistoryRepository().search_events(
+        rdb_session,
+        session_id=session_id,
+        query="routine report",
+        window=SessionHistorySearchWindow(since, since + timedelta(days=1)),
+        exclude_tools=True,
+        limit=10,
+        before=None,
+    )
+    assert [hit.event_id for hit in hits.items] == [f"{3:032x}"]
+
+
+async def test_text_search_postgres_timeout_is_transaction_local(
+    rdb_session_manager: SessionManager[WriteSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A server-side timeout rolls back without poisoning the connection."""
+    monkeypatch.setattr(
+        "azents.repos.session_history.repository._SEARCH_TIMEOUT_MS", 20
+    )
+    async with rdb_session_manager() as session:
+        original = await session.read_session.scalar(
+            sa.select(sa.func.current_setting("statement_timeout"))
+        )
+    with pytest.raises(SessionHistorySearchCancelledError):
+        async with rdb_session_manager() as session:
+            await _execute_text_search(session, sa.select(sa.func.pg_sleep(1)))
+    async with rdb_session_manager() as session:
+        assert (
+            await session.read_session.scalar(
+                sa.select(sa.func.current_setting("statement_timeout"))
+            )
+            == original
+        )
 
 
 async def test_search_visible_scalar_and_part_text_without_file_metadata(
@@ -146,6 +307,7 @@ async def test_search_visible_scalar_and_part_text_without_file_metadata(
         exclude_tools=True,
         limit=10,
         before=None,
+        window=_SEARCH_WINDOW,
     )
     assert [hit.session_id for hit in roots.items] == [session_id]
     assert roots.items[0].event_id == match_id
@@ -157,6 +319,7 @@ async def test_search_visible_scalar_and_part_text_without_file_metadata(
         exclude_tools=True,
         limit=10,
         before=None,
+        window=_SEARCH_WINDOW,
     )
     assert [hit.event_id for hit in hits.items] == [match_id]
     external_hits = await repo.search_events(
@@ -166,6 +329,7 @@ async def test_search_visible_scalar_and_part_text_without_file_metadata(
         exclude_tools=True,
         limit=10,
         before=None,
+        window=_SEARCH_WINDOW,
     )
     assert [hit.event_id for hit in external_hits.items] == [external_id]
     for hidden in (
@@ -181,6 +345,7 @@ async def test_search_visible_scalar_and_part_text_without_file_metadata(
             exclude_tools=True,
             limit=10,
             before=None,
+            window=_SEARCH_WINDOW,
         )
         assert no_hits.items == []
 
@@ -354,6 +519,7 @@ async def test_conversation_search_survives_tool_exclusion_and_round_trips(
         exclude_tools=exclude_tools,
         limit=10,
         before=None,
+        window=_SEARCH_WINDOW,
     )
     assert [int(hit.event_id, 16) for hit in hits.items] == [5, 4, 3, 1]
     assert all(
@@ -378,6 +544,7 @@ async def test_conversation_search_survives_tool_exclusion_and_round_trips(
         exclude_tools=exclude_tools,
         limit=10,
         before=None,
+        window=_SEARCH_WINDOW,
     )
     assert roots.items[0].event_id == hits.items[0].event_id
     projections = await repo.conversation_projections(
@@ -432,6 +599,7 @@ async def test_conversation_search_survives_tool_exclusion_and_round_trips(
             exclude_tools=exclude_tools,
             limit=10,
             before=None,
+            window=_SEARCH_WINDOW,
         )
         assert hidden_hits.items == []
 
@@ -481,6 +649,7 @@ async def test_tool_output_search_option_never_searches_inputs_or_native_data(
         exclude_tools=exclude_tools,
         limit=10,
         before=None,
+        window=_SEARCH_WINDOW,
     )
     assert len(hits.items) == (0 if exclude_tools else 1)
     for query in ("input secret", "file secret", "metadata secret"):
@@ -491,6 +660,7 @@ async def test_tool_output_search_option_never_searches_inputs_or_native_data(
             exclude_tools=exclude_tools,
             limit=10,
             before=None,
+            window=_SEARCH_WINDOW,
         )
         assert hidden_hits.items == []
 
@@ -525,6 +695,7 @@ async def test_invalid_or_ignored_channel_calls_do_not_match(
         exclude_tools=False,
         limit=10,
         before=None,
+        window=_SEARCH_WINDOW,
     )
     assert hits.items == []
 
@@ -590,6 +761,7 @@ async def test_hosted_output_filtering_applies_before_paging_and_root_discovery(
         exclude_tools=exclude_tools,
         limit=1,
         before=None,
+        window=_SEARCH_WINDOW,
     )
     expected_id = f"{1 if exclude_tools else 3:032x}"
     assert roots.items[0].event_id == expected_id
@@ -600,6 +772,7 @@ async def test_hosted_output_filtering_applies_before_paging_and_root_discovery(
         exclude_tools=exclude_tools,
         limit=1,
         before=None,
+        window=_SEARCH_WINDOW,
     )
     assert page.items[0].event_id == expected_id
     assert page.has_more is (not exclude_tools)
@@ -615,6 +788,7 @@ async def test_hosted_output_filtering_applies_before_paging_and_root_discovery(
             exclude_tools=exclude_tools,
             limit=10,
             before=None,
+            window=_SEARCH_WINDOW,
         )
         assert no_hits.items == []
 
@@ -661,5 +835,6 @@ async def test_silent_replayed_or_reverted_routine_result_is_not_conversation(
             exclude_tools=exclude_tools,
             limit=10,
             before=None,
+            window=_SEARCH_WINDOW,
         )
         assert hits.items == []

@@ -53,6 +53,7 @@ from azents.repos.memory_vfs.repository import MemoryVfsRepository
 from azents.repos.session_history.repository import (
     SessionHistoryRepository,
     SessionHistoryScope,
+    SessionHistorySearchWindow,
 )
 from azents.repos.user import UserRepository
 from azents.repos.user.data import UserCreate
@@ -970,6 +971,10 @@ async def test_profile_free_execution_is_not_a_memory_source_or_consumer(
                 associated_user_id=None,
             ),
             query="private audit text",
+            window=SessionHistorySearchWindow(
+                event_row.created_at - datetime.timedelta(days=1),
+                event_row.created_at + datetime.timedelta(days=1),
+            ),
             exclude_tools=True,
             limit=20,
             before=None,

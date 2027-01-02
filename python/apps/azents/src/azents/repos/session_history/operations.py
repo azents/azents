@@ -22,8 +22,10 @@ from azents.repos.session_history.repository import (
     VISIBLE_KINDS,
     EventSearchHit,
     SearchPage,
+    SearchPosition,
     SessionHistoryRepository,
     SessionHistoryScope,
+    SessionHistorySearchWindow,
     SessionSearchHit,
 )
 from azents.repos.workspace_user import WorkspaceUserRepository
@@ -116,9 +118,10 @@ class SessionHistoryOperationRepository:
         current_session_id: str,
         target_session_id: str,
         query: str,
+        window: SessionHistorySearchWindow,
         exclude_tools: bool,
         limit: int,
-        before: str | None,
+        before: SearchPosition | None,
     ) -> SessionHistoryScopedSearch:
         """Authorize and search one Session in a completed transaction."""
         async with self.session_manager() as session:
@@ -136,6 +139,7 @@ class SessionHistoryOperationRepository:
                 session,
                 session_id=target.id,
                 query=query,
+                window=window,
                 exclude_tools=exclude_tools,
                 limit=limit,
                 before=before,
@@ -148,9 +152,10 @@ class SessionHistoryOperationRepository:
         agent_id: str,
         current_session_id: str,
         query: str,
+        window: SessionHistorySearchWindow | None,
         exclude_tools: bool,
         limit: int,
-        before: tuple[datetime.datetime, str] | None,
+        before: SearchPosition | None,
     ) -> SearchPage[SessionSearchHit]:
         """Authorize and search visible root Sessions in one transaction."""
         async with self.session_manager() as session:
@@ -163,6 +168,7 @@ class SessionHistoryOperationRepository:
                 session,
                 scope=scope,
                 query=query,
+                window=window,
                 exclude_tools=exclude_tools,
                 limit=limit,
                 before=before,

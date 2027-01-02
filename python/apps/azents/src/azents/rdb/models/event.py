@@ -34,6 +34,19 @@ class RDBEvent(RDBModel):
 
     IX_SESSION_ID = sa.Index("ix_events_session_id", "session_id")
     IX_SESSION_CREATED = sa.Index("ix_events_session_created", "session_id", "id")
+    IX_HISTORY_SEARCH = sa.Index(
+        "ix_events_history_search",
+        "session_id",
+        "created_at",
+        "id",
+        postgresql_where=sa.text("reverted IS false"),
+    )
+    IX_ROUTINE_NOTIFICATION_EXECUTION = sa.Index(
+        "ix_events_routine_notification_execution",
+        "session_id",
+        sa.text("(payload ->> 'execution_id')"),
+        postgresql_where=sa.text("reverted IS false AND kind = 'routine_notification'"),
+    )
     IX_COMPACTED_AT = sa.Index(
         "ix_events_compacted_at",
         "compacted_at",
@@ -104,6 +117,8 @@ class RDBEvent(RDBModel):
     __table_args__ = (
         IX_SESSION_ID,
         IX_SESSION_CREATED,
+        IX_HISTORY_SEARCH,
+        IX_ROUTINE_NOTIFICATION_EXECUTION,
         IX_COMPACTED_AT,
         UQ_SESSION_EXTERNAL,
     )

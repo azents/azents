@@ -92,7 +92,7 @@ connects disconnect, archive, restore and purge to the owning Session and Agent.
 - [Toolkit State](execution/tool-state.md) — namespaces, execution binding and private-state operation boundaries.
 - [Run recovery](flow/run-resume.md) — takeover, retries and interrupted work.
 - [Context compaction](flow/context-compaction.md) — model input budgets and durable continuity summaries.
-- [Memory](domain/memory.md) — Saved knowledge, Historical synthesis, visibility and human management.
+- [Memory](domain/memory.md) — Saved knowledge, Historical synthesis, time-bounded Session history search and visibility.
 - [Session lifecycle](execution/session-lifecycle.md) — pinning, archive, retention, restore and irreversible purge.
 - [Agent deletion](domain/agent-deletion.md) — decommission admission, cleanup dependencies and terminal gates.
 
