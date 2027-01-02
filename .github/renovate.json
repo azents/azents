@@ -159,6 +159,86 @@
         "@types/node"
       ],
       "allowedVersions": "/^26\\./"
+    },
+    {
+      "description": "Exempt only the verified postgres:18-alpine digest containing Alpine security fixes and retain the stability status",
+      "matchManagers": [
+        "docker-compose"
+      ],
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "/^postgres$/"
+      ],
+      "matchCurrentValue": "/^18-alpine$/",
+      "matchUpdateTypes": [
+        "digest"
+      ],
+      "matchFileNames": [
+        "/^docker-compose\\.azents\\.yaml$/",
+        "/^testenv\\/azents\\/docker-compose\\.yaml$/"
+      ],
+      "matchJsonata": [
+        "newDigest = 'sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5' or ($not($exists(newDigest)) and $count(updates[updateType = 'digest']) = 1 and updates[updateType = 'digest'].newDigest = 'sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5')"
+      ],
+      "minimumReleaseAge": "0 days",
+      "addLabels": [
+        "security"
+      ]
+    },
+    {
+      "description": "Exempt only the verified python:3.14-slim digest containing CPython 3.14.11 and Debian security fixes and retain the stability status",
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "/^python$/"
+      ],
+      "matchCurrentValue": "/^3\\.14-slim$/",
+      "matchUpdateTypes": [
+        "digest"
+      ],
+      "matchFileNames": [
+        "/^python\\/apps\\/azents-runtime-runner\\/Dockerfile$/"
+      ],
+      "matchJsonata": [
+        "newDigest = 'sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0' or ($not($exists(newDigest)) and $count(updates[updateType = 'digest']) = 1 and updates[updateType = 'digest'].newDigest = 'sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0')"
+      ],
+      "minimumReleaseAge": "0 days",
+      "addLabels": [
+        "security"
+      ]
+    },
+    {
+      "description": "Exempt only the verified valkey/valkey:9-alpine digest containing Valkey 9.2.2 security fixes and retain the stability status",
+      "matchManagers": [
+        "docker-compose"
+      ],
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "/^valkey\\/valkey$/"
+      ],
+      "matchCurrentValue": "/^9-alpine$/",
+      "matchUpdateTypes": [
+        "digest"
+      ],
+      "matchFileNames": [
+        "/^docker-compose\\.azents\\.yaml$/",
+        "/^testenv\\/azents\\/docker-compose\\.yaml$/"
+      ],
+      "matchJsonata": [
+        "newDigest = 'sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c' or ($not($exists(newDigest)) and $count(updates[updateType = 'digest']) = 1 and updates[updateType = 'digest'].newDigest = 'sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c')"
+      ],
+      "minimumReleaseAge": "0 days",
+      "addLabels": [
+        "security"
+      ]
     }
   ],
   "customManagers": [
